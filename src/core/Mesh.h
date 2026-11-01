@@ -18,9 +18,9 @@ public:
     Int3 *triangles = nullptr;
 
     ///Num of verticies in verticies array
-    int numVerticies = 0;
+    size_t numVerticies = 0;
     ///Num of triangles in triangles array
-    int numTriangles = 0;
+    size_t numTriangles = 0;
 
     Mesh() = default;
 

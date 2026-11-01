@@ -24,6 +24,10 @@ public:
     Vector(float x, float y, float z) : x(x), y(y), z(z) {
     }
 
+    template<typename N> requires (std::is_integral_v<N>)
+    Vector(N x, N y, N z) : x(x), y(y), z(z) {
+    }
+
 
     ///Returns an Int3 containing Vector's fields as integers
     Int3 toInt3() const;
@@ -66,6 +70,12 @@ public:
 
     template<typename N> requires (std::is_integral_v<N>)
     Vector operator*(N a) const {
+        return Vector(x * a, y * a, z * a);
+    }
+
+    //Is arithmeitc works on double while is integral doesnt
+    template<typename T> requires (std::is_arithmetic_v<T>)
+    Vector operator*(T a) {
         return Vector(x * a, y * a, z * a);
     }
 

@@ -622,6 +622,20 @@ SDL_AppResult App::Init() {
     //Construct default chunk
     ConstructChunkLineAtPosition(Vector(0, 0, 0));
 
+    //this->createdObject = loadObjectFromBlenderFIle("models/cube");
+    if (createdObject) {
+        auto foundChunk = this->chunkManager->findChunk(ChunkManager::chunkLookupFromBlockPosition(this->createdObject->Position));
+
+        if (foundChunk == nullptr) {
+            SDL_LogWarn(APP_LOG_CATEGORY_GENERIC, "No chunk found for created object");
+            delete createdObject->mesh->triangles;
+            delete createdObject;
+            createdObject = nullptr;
+        } else {
+            foundChunk->tryInsert({createdObject->Position}, *this->createdObject);
+        }
+    }
+
     chunkConstructionThread = std::jthread([this](const std::stop_token &st) {
         int safetyLimit = 0;
         while (!st.stop_requested()) {
@@ -653,12 +667,10 @@ SDL_AppResult App::Init() {
 
     SLog1("%zu chunks", chunkManager->worldChunks.size());
 
-    SkyStarsParticleSystem<skyStarsMaxParticles> skyStarsParticleSystem;
-    skyStarsParticleSystem.daytimeFade = 1;
-    skyStarsParticleSystem.device = m_gpuDevice.get();
+    SkyStarsParticleSystem<skyStarsMaxParticles> skyStarSystem(m_gpuDevice.get(), noise);
+    skyStarSystem.daytimeFade = 1;
 
     std::array<Vector, skyStarsMaxParticles> particlePositions;
-    std::array<float, skyStarsMaxParticles> particleScaleMultipliers{};
 
     Vector epsilon = Vector(Epsilon, Epsilon, Epsilon);
 
@@ -675,17 +687,15 @@ SDL_AppResult App::Init() {
 
         particlePositions[i] = Vector(noiseA, 0.45f, noiseB);
 
-        noiseCoords += Vector(i * 1.33f, 0, i * 0.71f);
-
-        noiseA = SimplexNoise::noise(noiseCoords.x, noiseCoords.z);
-        noiseA = std::fmod(noiseA, 1) + 0.85;
-        noiseA -= 1.75f;
-
-        particleScaleMultipliers[i] = noiseA;
+        // noiseCoords += Vector(i * 1.33f, 0, i * 0.71f);
+        // noiseA = SimplexNoise::noise(noiseCoords.x, noiseCoords.z);
+        // noiseA = std::fmod(noiseA, 1) + 0.85;
+        // noiseA -= 1.75f;
+        // particleScaleMultipliers[i] = noiseA;
     }
 
-    skyStarsParticleSystem.InsertParticlesByArray(&particlePositions[0], &particleScaleMultipliers[0], skyStarsMaxParticles);
-    this->skyStarsParticleSystem = std::make_unique<SkyStarsParticleSystem<skyStarsMaxParticles> >(skyStarsParticleSystem);
+    skyStarSystem.InsertParticlesByArray(&particlePositions[0], skyStarsMaxParticles);
+    this->skyStarsParticleSystem = std::make_unique<SkyStarsParticleSystem<skyStarsMaxParticles> >(skyStarSystem);
 
     chunkMeshStore = std::make_unique<ChunkMeshStore>(m_gpuDevice.get());
 
@@ -736,6 +746,10 @@ SDL_AppResult App::Event(const SDL_Event *event) {
                 return SUCCESS;
             return CONTINUE;
         case SDL_EVENT_KEY_DOWN:
+            if (event->key.key == SDLK_C) {
+                sceneCamera->Position += Vector(0, 5, 0);
+            }
+
             if (event->key.key == SDLK_ESCAPE) {
                 return SUCCESS;
             }
@@ -760,7 +774,7 @@ SDL_AppResult App::Event(const SDL_Event *event) {
             }
 
             if (event->key.key == SDLK_SPACE) {
-                //auto raycastHit = RaycastRay(sceneCamera->Position - Vector(0, 0.1f, 0), GetGravityVector().Normalized(), kCameraHeightAboveGround);
+                //auto raycastHit = RaycastRay(sceneCamera->Position, GetGravityVector().Normalized(), 1.5f);
                 //if (raycastHit.hit) {
                 //    sceneCamera->SetMoveState(Camera::Up, true);
                 //}
@@ -915,8 +929,6 @@ void App::Quit(SDL_AppResult result) {
 
     for (auto &particleSystem: particleSystems) {
         particleSystem->Dispose();
-        //if (particleSystem->transferBuffer) SDL_ReleaseGPUTransferBuffer(m_gpuDevice.get(), particleSystem->transferBuffer);
-        //if (particleSystem->buffer) SDL_ReleaseGPUBuffer(m_gpuDevice.get(), particleSystem->buffer);
     }
 
     if (this->skyStarsParticleSystem) {
@@ -963,8 +975,15 @@ void App::Quit(SDL_AppResult result) {
         SDL_free(basePath);
     }
 
-    delete noise;
-    noise = nullptr;
+    if (createdObject) {
+        delete createdObject;
+        createdObject = nullptr;
+    }
+
+    if (noise) {
+        delete noise;
+        noise = nullptr;
+    }
 
     cubeMesh.reset();
     chunkManager.reset();
@@ -1043,10 +1062,6 @@ void App::LogProfilerHeader() const {
             chunkManager ? chunkManager->worldChunks.size() : 0, chunkManager ? chunkManager->chunkMap.size() : 0);
 #endif
 }
-
-// SDL_AppResult App::OnQuit() {
-// return SUCCESS;
-// }
 
 bool App::UploadDirtTexturesToGPU() {
     // std::string colourTexturePath = std::string(basePath) + "..\\" + pathToColourTexture;
@@ -1421,48 +1436,51 @@ void App::ConstructChunkLineAtPosition(Vector atPos, bool flat) const {
 
             rawNoiseVal = rawNoiseVal + 1; //[0,1]
             rawNoiseVal = rawNoiseVal * 2; //[0,2]
-            if (true) {
-                rawNoiseValInt = toInt<double>(pow(generationPowerBase, rawNoiseVal));
-            }
+            rawNoiseValInt = toInt<double>(pow(generationPowerBase, rawNoiseVal));
 
             int distToGroundZero = rawNoiseValInt - groundZeroYLevel;
             int firstChunkBlocks = distToGroundZero % 16;
             int numChunksOnY = static_cast<int>(ceil(distToGroundZero / 16.00)); //ceil rounds up
 
-            //SDL_Log("Line %i, %i %i chunks with dist %i has noise value of %f (%i)", x, z, numChunksOnY, distToGroundZero, rawNoiseVal, rawNoiseValInt);
-
             Chunk<ChunkManager::chunkSizeXYZ> *currentlyWorkingChunk = nullptr; //TODO: replace w index
 
             //Chunk at index 0 is the "highest chunk"
             for (int chunkI = 0; chunkI < numChunksOnY; chunkI += 1) {
-                Vector currentPlacePos = Vector(atPos.x, atPos.y - (chunkI * ChunkManager::chunkSizeXYZ), atPos.z);
-
-                for (const auto &chunk: yChunks) {
-                    //if (chunk.atPosition == currentPlacePos) {
-                    if (chunk.PositionInBounds(currentPlacePos)) {
-                        currentlyWorkingChunk = const_cast<Chunk<ChunkManager::chunkSizeXYZ> *>(&chunk);
-                        SLog2("Found chunk at %f,%f,%f", currentPlacePos.x, currentPlacePos.y, currentPlacePos.z);
-                        break;
-                    }
-                }
-
-                if (currentlyWorkingChunk == nullptr) {
-                    Chunk<ChunkManager::chunkSizeXYZ> newChunk(Vector(atPos.x, atPos.y - (chunkI * ChunkManager::chunkSizeXYZ), atPos.z));
-                    yChunks.push_back(std::move(newChunk));
-                    currentlyWorkingChunk = &yChunks.back();
-
-                    SLog2("Creating new chunk at %f,%f,%f", currentPlacePos.x, currentPlacePos.y, currentPlacePos.z);
-                }
-
-                if (currentlyWorkingChunk == nullptr) {
-                    throw std::runtime_error("Failed to create chunk");
-                    return;
-                }
-
                 for (int chunkY = (chunkI == 0 ? firstChunkBlocks : 16) - 1; chunkY >= 0; chunkY--) {
-                    currentlyWorkingChunk->tryInsert(Vector(x, chunkY, z), {cubeMesh.get(), Vector(x, -chunkI * ChunkManager::chunkSizeXYZ + chunkY, z)});
-                    //currentlyWorkingChunk->blocks[Vector(x, chunkY, z)] = {cubeMesh.get(), Vector(x, -chunkI * ChunkManager::chunkSizeXYZ + chunkY, z)};
-                    //SDL_Log("Creating new block at position %i,%i,%i", x, chunkY, z);
+                    auto value = SimplexNoise::noise(worldX, -chunkI * ChunkManager::chunkSizeXYZ + chunkY, worldZ);
+                    value = (value + 1) / 2; //[0,1]
+
+                    //use density falloff function so blocks higher up have less chance of being populated
+                    value /= generationDensityFalloff(-chunkI * ChunkManager::chunkSizeXYZ + chunkY);
+
+                    //clamp value to be in range [0,1]
+                    value = std::clamp(value, 0.0f, 1.0f);
+
+                    if (value < worldGenerationDensity) {
+                        Vector currentPlacePos = Vector(atPos.x, atPos.y - (chunkI * ChunkManager::chunkSizeXYZ), atPos.z);
+                        for (const auto &chunk: yChunks) {
+                            if (chunk.PositionInBounds(currentPlacePos)) {
+                                currentlyWorkingChunk = const_cast<Chunk<ChunkManager::chunkSizeXYZ> *>(&chunk);
+                                SLog2("Found chunk at %f,%f,%f", currentPlacePos.x, currentPlacePos.y, currentPlacePos.z);
+                                break;
+                            }
+                        }
+
+                        if (currentlyWorkingChunk == nullptr) {
+                            Chunk<ChunkManager::chunkSizeXYZ> newChunk(Vector(atPos.x, atPos.y - (chunkI * ChunkManager::chunkSizeXYZ), atPos.z));
+                            yChunks.push_back(std::move(newChunk));
+                            currentlyWorkingChunk = &yChunks.back();
+
+                            SLog2("Creating new chunk at %f,%f,%f", currentPlacePos.x, currentPlacePos.y, currentPlacePos.z);
+                        }
+
+                        if (currentlyWorkingChunk == nullptr) {
+                            throw std::runtime_error("Failed to create chunk");
+                            return;
+                        }
+
+                        currentlyWorkingChunk->tryInsert(Vector(x, chunkY, z), {cubeMesh.get(), Vector(x, -chunkI * ChunkManager::chunkSizeXYZ + chunkY, z)});
+                    }
                 }
             }
         }
@@ -1560,6 +1578,187 @@ RaycastHit App::RaycastRay(Vector pos, Vector normDir, float maxDistance) const 
     }
 
     return RaycastHit_NULL;
+}
+
+size_t split(const std::string &txt, std::vector<std::string> &strs, char ch) {
+    size_t pos = txt.find(ch);
+    size_t initialPos = 0;
+    strs.clear();
+
+    while (pos != std::string::npos) {
+        strs.push_back(txt.substr(initialPos, pos - initialPos));
+        initialPos = pos + 1;
+        pos = txt.find(ch, initialPos);
+    }
+
+    if (initialPos < txt.size()) {
+        strs.push_back(txt.substr(initialPos));
+    } else if (initialPos == txt.size() && !strs.empty()) {
+        strs.push_back("");
+    }
+
+    return strs.size();
+}
+
+Object *App::loadObjectFromBlenderFIle(const std::string &path) const {
+    std::string fullPath = std::string(basePath) + path + ".obj";
+
+    SDL_IOStream *objectStream = SDL_IOFromFile(fullPath.c_str(), "rb");
+    if (objectStream == nullptr) {
+        SDL_LogError(APP_LOG_CATEGORY_GENERIC, "Failed to open file %s: %s", fullPath.c_str(), SDL_GetError());
+        return nullptr;
+    }
+
+    size_t numBytes = 0;
+    auto data = SDL_LoadFile_IO(objectStream, &numBytes, true);
+    auto textData = static_cast<char *>(data);
+
+    enum ObjTextFileStage {
+        PreObject = 0,
+        ObjectInit = 1,
+        ObjectVerticies = 2,
+        ObjectVerticieNormals = 3,
+        ObjectVerticiesTangents = 4,
+        ObjectMaterial = 5,
+        ObjectFaces = 6
+    };
+
+    ObjTextFileStage stage = PreObject;
+    //stage = static_cast<ObjTextFileStage>(static_cast<int>(stage) + 1);
+    std::string objectName; //unused for now
+
+    std::vector<char> currentLine;
+    std::vector<std::string> splitLine;
+
+    std::vector<float> verticiesPositions; //in groups of 3 should be
+    std::vector<float> verticiesNormals;
+    std::vector<float> verticiesTangents;
+    std::vector<Int3> objectTriangles;
+
+    //sizeof(char) = 1 (byte) so can be used as index
+    for (size_t index = 0; index <= numBytes; index += sizeof(char)) {
+        char c = textData[index];
+
+        //cariage returns - older windows versions used this as \n ?
+        if (c == '\r') continue;
+
+        if (c == '\n') {
+            std::string str(currentLine.begin(), currentLine.end());
+            if (!currentLine.empty()) {
+                //whole line parsed
+                std::string lineStr(currentLine.data(), currentLine.size());
+                split(lineStr, splitLine, ' ');
+
+                if (splitLine.empty()) continue;
+                if (splitLine[0] == "o") {
+                    stage = ObjectInit;
+                }
+                if (splitLine[0] == "v") {
+                    stage = ObjectVerticies;
+                }
+                if (splitLine[0] == "vn") {
+                    stage = ObjectVerticieNormals;
+                }
+                if (splitLine[0] == "vt") {
+                    stage = ObjectVerticiesTangents;
+                }
+                if (splitLine[0] == "s") {
+                    stage = ObjectMaterial;
+                }
+                if (splitLine[0] == "f") {
+                    stage = ObjectFaces;
+                }
+
+                for (int i = 1; i < splitLine.size(); i += 1) {
+                    if (stage == PreObject) {
+                        //do nothing
+                    } else if (stage == ObjectInit) {
+                        //get name
+                    } else if (stage == ObjectVerticies) {
+                        //get verticies
+                        float verticiePoint = std::stof(splitLine[i]);
+                        verticiesPositions.push_back(verticiePoint);
+                    } else if (stage == ObjectVerticieNormals) {
+                        //get normals
+                        float verticieNormal = std::stof(splitLine[i]);
+                        verticiesNormals.push_back(verticieNormal);
+                    } else if (stage == ObjectVerticiesTangents) {
+                        //get tangents
+                        float verticieTangent = std::stof(splitLine[i]);
+                        verticiesTangents.push_back(verticieTangent);
+                    } else if (stage == ObjectMaterial) {
+                        //do nothnig
+                    } else if (stage == ObjectFaces) {
+                        //f vertex_idx/uv_idx/normal_idx vertex_idx/uv_idx/normal_idx vertex_idx/uv_idx/normal_idx
+                        //f is NOT limited to 3 verticies
+
+                        //face is first but we add one since first element is f
+                        size_t numVerticies = splitLine.size() - 1; //exclude the first 'f' of course
+
+                        assert(numVerticies % 3 == 0); //i am not dealing with bs quads and pentagons so make sure there is 3 verticies
+                        int triangleFloats[3];
+                        size_t triangleIndex = 0;
+
+                        std::string a{};
+                        for (const auto &x: splitLine) {
+                            a += x + ' ';
+                        }
+                        a += '\n';
+
+                        SDL_Log("%s with size %i", a.c_str(), numVerticies);
+                        for (size_t vert = 0; vert < numVerticies; vert += 1) {
+                            const std::string &vertIndexes = splitLine[vert + 1];
+                            std::vector<std::string> splitVertIndexes;
+                            split(vertIndexes, splitVertIndexes, '/');
+
+                            int triangleVertIndex = std::stoi(splitVertIndexes[0]) - 1;
+                            SDL_Log("Triangle vert index: %d from %s", triangleVertIndex, vertIndexes.c_str());
+
+                            triangleFloats[triangleIndex++] = triangleVertIndex;
+
+                            if (triangleIndex >= 3) {
+                                objectTriangles.emplace_back(Int3(triangleFloats[0], triangleFloats[1], triangleFloats[2]));
+                                SDL_Log("Emplacing %i,%i,%i cuz of %i", triangleFloats[0], triangleFloats[1], triangleFloats[2], triangleIndex);
+                                triangleIndex = 0;
+                            }
+                        }
+                    }
+                }
+
+                currentLine.clear();
+            }
+            continue;
+        }
+        currentLine.push_back(c);
+    }
+
+    SDL_free(data);
+
+    auto *obj = new Object();
+    auto *mesh = new Mesh();
+
+    size_t numVerticies = verticiesPositions.size() / 3;
+    size_t numTriangles = objectTriangles.size();
+
+    auto *triangles = new Int3[numTriangles];
+    std::copy(objectTriangles.begin(), objectTriangles.end(), triangles);
+
+    mesh->numVerticies = numVerticies;
+    mesh->numTriangles = numTriangles;
+
+    auto *vPositions = new Vector[numVerticies];
+
+    for (size_t index = 0; index <= verticiesPositions.size(); index += 3) {
+        Vector verticiePosition = Vector(verticiesPositions[index], verticiesPositions[index + 1], verticiesPositions[index + 2]);
+        vPositions[index / 3] = verticiePosition;
+    }
+
+    mesh->verticies = vPositions;
+    mesh->triangles = triangles;
+
+    obj->mesh = mesh;
+    obj->Position = Vector(2, 8, 2);
+    return obj;
 }
 
 SDL_AppResult App::OnRender() {

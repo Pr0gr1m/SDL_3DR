@@ -107,8 +107,6 @@ private:
 
     std::unique_ptr<Mesh> cubeMesh{};
 
-    // static SDL_AppResult OnQuit();
-
     bool UploadDirtTexturesToGPU();
 
     SDL_AppResult OnRender();
@@ -129,6 +127,13 @@ private:
      * @return If success, returns a raycasthit with collision information else returns RaycastHit_NULL
      */
     [[nodiscard]] RaycastHit RaycastRay(Vector origin, Vector dir, float maxDistance = 1) const;
+
+    /**
+     * Tries loading an object from a .obj file.
+     * Object must be destroyed with delete.
+     * @return
+     */
+    [[nodiscard]] Object *loadObjectFromBlenderFIle(const std::string &) const;
 
     std::unique_ptr<ChunkMeshStore> chunkMeshStore;
 
@@ -155,6 +160,8 @@ private:
     bool benchmarkActive = false;
     Uint64 benchmarkFrame = 0;
     Vector benchmarkSavedPosition;
+
+    Object *createdObject;
 
     std::vector<Int3> toBeConstructedChunkPositions;
     std::mutex chunkQueueMutex;

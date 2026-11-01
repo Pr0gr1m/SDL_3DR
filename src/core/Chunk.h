@@ -27,18 +27,25 @@ public:
         : atPosition(position) {
     };
 
-    [[nodiscard]] static constexpr bool isPosInBounds(int x, int y, int z) {
+    [[nodiscard]] bool isPosInBounds(int x, int y, int z) const {
         return x >= 0 && x < N && y >= 0 && y < N && z >= 0 && z < N;
     }
 
-    [[nodiscard]] static constexpr int chunkIndex(int x, int y, int z) {
+
+    [[nodiscard]] int blockIndex(int x, int y, int z) const {
         return (y * N + z) * N + x;
     }
 
     void tryInsert(const Vector &p, Object object) {
         const int x = toInt(p.x), y = toInt(p.y), z = toInt(p.z);
         if (!isPosInBounds(x, y, z)) return;
-        blocks[chunkIndex(x, y, z)] = object;
+
+        if (blocks[blockIndex(x, y, z)].has_value()) {
+            blocks[blockIndex(x, y, z)].reset();
+            SDL_LogWarn(APP_LOG_CATEGORY_GENERIC, "Override; Trying to insert at %f,%f,%f, but there is already a block there.", x, y, z);
+        }
+
+        blocks[blockIndex(x, y, z)] = object;
         meshDirty = true;
     }
 
@@ -46,7 +53,7 @@ public:
     bool tryRemove(const Vector &p) {
         const int x = toInt(p.x), y = toInt(p.y), z = toInt(p.z);
         if (!isPosInBounds(x, y, z)) return false;
-        auto &block = blocks[chunkIndex(x, y, z)];
+        auto &block = blocks[blockIndex(x, y, z)];
         if (!block.has_value()) return false;
         block.reset();
         meshDirty = true;
@@ -59,13 +66,21 @@ public:
         const int y = toInt(p.y);
         const int z = toInt(p.z);
         if (!isPosInBounds(x, y, z)) return nullptr;
-        return &blocks[chunkIndex(x, y, z)];
+        return &blocks[blockIndex(x, y, z)];
+    }
+
+    ///Returns optional Object at relative position in the chunk, without checking, theoritcally faster
+    [[nodiscard]] const std::optional<Object> *Get(const Vector &p) const {
+        const int x = toInt(p.x);
+        const int y = toInt(p.y);
+        const int z = toInt(p.z);
+        return &blocks[blockIndex(x, y, z)];
     }
 
     ///Returns optional Object at relative position in the chunk
     [[nodiscard]] const std::optional<Object> *tryGet(const Int3 &p) const {
         if (!isPosInBounds(p.a, p.b, p.c)) return nullptr;
-        return &blocks[chunkIndex(p.a, p.b, p.c)];
+        return &blocks[blockIndex(p.a, p.b, p.c)];
     }
 
     ///Returns optional Object from world position.
@@ -74,7 +89,7 @@ public:
         const int y = toInt(p.y) - toInt(atPosition.y);
         const int z = toInt(p.z) - toInt(atPosition.z);
         if (!isPosInBounds(x, y, z)) return nullptr;
-        return &blocks[chunkIndex(x, y, z)];
+        return &blocks[blockIndex(x, y, z)];
     }
 
     ///Returns optional Object from world position.
@@ -83,7 +98,7 @@ public:
         const int y = p.b - toInt(atPosition.y);
         const int z = p.c - toInt(atPosition.z);
         if (!isPosInBounds(x, y, z)) return nullptr;
-        return &blocks[chunkIndex(x, y, z)];
+        return &blocks[blockIndex(x, y, z)];
     }
 
     [[nodiscard]] bool PositionInBounds(Vector vector) const {

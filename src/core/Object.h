@@ -14,6 +14,15 @@ public:
     Object() : mesh(nullptr), Position(0, 0, 0), alpha(0), beta(0), gamma(0) {
     }
 
+    // ~Object() {
+    //     if (mesh) {
+    //         delete[] mesh->triangles;
+    //         delete[] mesh->verticies;
+    //         delete mesh;
+    //         mesh = nullptr;
+    //     }
+    // }
+
     Object(Mesh *m1, Vector pos) : mesh(m1), Position(pos), alpha(0), beta(0), gamma(0) {
         // float alpha = 0, beta = 0, gamma = 0;
         //

@@ -53,7 +53,7 @@ public:
     ///Whether the cell at chunk-local coordinates (each in [-1, chunkSizeXYZ]) holds a block, reading loaded neighbor chunks across borders
     ///Cells in unloaded neighbors are solid on X and Z (no side faces towards nothing) and air on Y (terrain tops and bottoms stay visible)
     [[nodiscard]] bool isNeighborCellSolid(const Chunk<chunkSizeXYZ> &chunk, const int x, const int y, const int z) const {
-        if (Chunk<chunkSizeXYZ>::isPosInBounds(x, y, z)) return chunk.blocks[Chunk<chunkSizeXYZ>::chunkIndex(x, y, z)].has_value();
+        if (chunk.isPosInBounds(x, y, z)) return chunk.blocks[chunk.blockIndex(x, y, z)].has_value();
 
         const auto neighborOffset = [](const int local) {
             if (local < 0) return -chunkSizeXYZ;
@@ -65,10 +65,10 @@ public:
             chunkLookup.b + neighborOffset(y),
             chunkLookup.c + neighborOffset(z)
         });
-        if (neighbor == nullptr) return !Chunk<chunkSizeXYZ>::isPosInBounds(x, 0, z);
+        if (neighbor == nullptr) return !chunk.isPosInBounds(x, 0, z);
 
         const auto wrap = [](const int local) { return (local + chunkSizeXYZ) % chunkSizeXYZ; };
-        return neighbor->blocks[Chunk<chunkSizeXYZ>::chunkIndex(wrap(x), wrap(y), wrap(z))].has_value();
+        return neighbor->blocks[chunk.blockIndex(wrap(x), wrap(y), wrap(z))].has_value();
     }
 
     ///Removes the block at the world position and marks the affected meshes dirty, never creates chunks

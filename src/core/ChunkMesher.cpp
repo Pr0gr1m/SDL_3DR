@@ -26,36 +26,26 @@ namespace {
 std::vector<Vertex3D> buildChunkMesh(const Chunk<ChunkManager::chunkSizeXYZ> &chunk, const ChunkManager &chunkManager) {
     std::vector<Vertex3D> vertices;
 
-    constexpr int size = ChunkManager::chunkSizeXYZ;
-    for (int y = 0; y < size; y += 1) {
-        for (int z = 0; z < size; z += 1) {
-            for (int x = 0; x < size; x += 1) {
-                if (!chunk.blocks[chunk.chunkIndex(x, y, z)].has_value()) continue;
+    for (int y = 0; y < ChunkManager::chunkSizeXYZ; y += 1) {
+        for (int z = 0; z < ChunkManager::chunkSizeXYZ; z += 1) {
+            for (int x = 0; x < ChunkManager::chunkSizeXYZ; x += 1) {
+                if (!chunk.blocks[chunk.blockIndex(x, y, z)].has_value()) continue;
 
-                const float minX = static_cast<float>(x) - kBlockHalfExtent;
-                const float minY = static_cast<float>(y) - kBlockHalfExtent;
-                const float minZ = static_cast<float>(z) - kBlockHalfExtent;
-                const float maxX = static_cast<float>(x) + kBlockHalfExtent;
-                const float maxY = static_cast<float>(y) + kBlockHalfExtent;
-                const float maxZ = static_cast<float>(z) + kBlockHalfExtent;
+                auto objectAt = chunk.Get(Vector(x, y, z))->value();
+                auto objectAtMesh = objectAt.mesh;
 
-                const std::array<Vector, 8> corners = {
-                    Vector(minX, minY, minZ), Vector(minX, minY, maxZ), Vector(maxX, minY, maxZ), Vector(maxX, minY, minZ),
-                    Vector(minX, maxY, minZ), Vector(minX, maxY, maxZ), Vector(maxX, maxY, maxZ), Vector(maxX, maxY, minZ)
-                };
+                for (size_t i = 0; i < objectAtMesh->numTriangles; i += 1) {
+                    Int3 triangle = objectAtMesh->triangles[i];
 
-                //Faces are built in world space so UVs match world positions, then rebased to chunk-local positions
-                for (size_t direction = 0; direction < kFaceCorners.size(); direction += 1) {
-                    const auto &offset = kNeighborOffsets[direction];
-                    if (chunkManager.isNeighborCellSolid(chunk, x + offset[0], y + offset[1], z + offset[2])) continue;
+                    Vector vA = objectAtMesh->verticies[triangle.a];
+                    Vector vB = objectAtMesh->verticies[triangle.b];
+                    Vector vC = objectAtMesh->verticies[triangle.c];
 
-                    for (const auto &triangle: kFaceCorners[direction]) {
-                        Face face(corners[triangle[0]], corners[triangle[1]], corners[triangle[2]]);
-                        face += chunk.atPosition;
-                        for (auto vertex: face.GetFaceDrawCallVerticies()) {
-                            vertex.Position = vertex.Position - chunk.atPosition;
-                            vertices.push_back(vertex);
-                        }
+                    Face face(vA, vB, vC);
+                    face += objectAt.Position;
+
+                    for (const auto &vertex: face.GetFaceDrawCallVerticies()) {
+                        vertices.push_back(vertex);
                     }
                 }
             }

@@ -4,17 +4,22 @@
 
 #include "GlobalVariables.h"
 #include "ParticleSystem.h"
+#include "noise/SimplexNoise.h"
 
 //2 faces - 2 triangles - 3 verticies
 template<size_t maxN, size_t vertsPerParticle = 2 * 2 * 3>
 class SkyStarsParticleSystem : public ParticleSystem<maxN> {
 public:
-    std::array<float, maxN> particleScaleMultipliers{};
-
+    SimplexNoise *noise{nullptr};
     std::array<Vertex3D, maxN * vertsPerParticle> lastFrameParticleVerticies{};
 
     //2 faces - 2 triangles - 3 verticies
     float daytimeFade{0}; //0-100
+
+    SkyStarsParticleSystem(SDL_GPUDevice *device, SimplexNoise *noise) {
+        this->device = device;
+        this->noise = noise;
+    }
 
     void Dispose() override {
         this->toBeDestroyed = true;
@@ -23,7 +28,8 @@ public:
 
     void UpdateParticleSystem() override;
 
-    void InsertParticlesByArray(const Vector *particlesPositions, const float *ParticleScaleMultipliers, size_t numParticles);
+    //void InsertParticlesByArray(const Vector *particlesPositions, const float *ParticleScaleMultipliers, size_t numParticles);
+    void InsertParticlesByArray(const Vector *particlesPositions, size_t numParticles);
 
     void TickParticleSystem(Uint64) override;
 
@@ -66,7 +72,15 @@ void SkyStarsParticleSystem<maxN, vertsPerParticle>::UpdateParticleSystem() {
         auto right = worldUp.Cross(normal);
         auto up = normal.Cross(right).Normalized();
 
-        const auto scale = this->scale * 15 * (this->particleScaleMultipliers[i] + 1);
+        double scaleMultiplier = SimplexNoise::noise(alpha * i, beta * i);
+        scaleMultiplier = std::fmod(scaleMultiplier, 1) + 0.9;
+        scaleMultiplier -= 1.75;
+
+        float colorXMult = (SimplexNoise::noise(alpha * i, beta * i) + 1) / 2;
+        float colorYMult = SimplexNoise::noise(beta * i, alpha * i);
+        float colorZMult = SimplexNoise::noise(alpha * i, beta * i);
+
+        const auto scale = this->scale * 15 * scaleMultiplier; //(this->particleScaleMultipliers[i] + 1);
 
         const Vector rightExtent = right * (halfBoundsX * scale);
         const Vector upExtent = up * (halfBoundsY * scale);
@@ -122,7 +136,7 @@ void SkyStarsParticleSystem<maxN, vertsPerParticle>::Upload() {
 }
 
 template<size_t maxN, size_t vertsPerParticle>
-void SkyStarsParticleSystem<maxN, vertsPerParticle>::InsertParticlesByArray(const Vector *particlesPositions, const float *ParticleScaleMultipliers, size_t numParticles) {
+void SkyStarsParticleSystem<maxN, vertsPerParticle>::InsertParticlesByArray(const Vector *particlesPositions, size_t numParticles) {
     if (this->toBeDestroyed) return;
 
     //assertMax(this->nParticles + numParticles)
@@ -130,7 +144,7 @@ void SkyStarsParticleSystem<maxN, vertsPerParticle>::InsertParticlesByArray(cons
 
     for (size_t i = 0; i < numParticles; i++) {
         this->particlePosition[this->nParticles + i] = particlesPositions[i];
-        particleScaleMultipliers[this->nParticles + i] = ParticleScaleMultipliers[i];
+        //particleScaleMultipliers[this->nParticles + i] = ParticleScaleMultipliers[i];
     }
 
     this->nParticles += numParticles;
