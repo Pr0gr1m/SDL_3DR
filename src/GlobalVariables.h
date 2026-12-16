@@ -3,29 +3,49 @@
 #include "core/Ray.h"
 #include <SDL3/SDL.h>
 
-// namespace GlobalVariables {
+/**
+ *@file GlobalVariables.h
+ *@brief File holding global variables, functions and macros
+ */
+
 #define CONTINUE SDL_APP_CONTINUE
 #define SUCCESS SDL_APP_SUCCESS
 #define FAILURE SDL_APP_FAILURE
 
 #define F2STRING(Value) #Value
 
-// #define index(x,y,width) x*width + y
-
-inline constexpr int debugLevel = 0; //switch to 0/-1 for Release, adds around 7 FPS for small scene
+inline constexpr int debugLevel = 5; //switch to 0/-1 for Release, adds around 7 FPS for small scene
 
 #define SLog1(...) do { if (debugLevel >= 1) SDL_Log(__VA_ARGS__); } while (0) //__VA_ARGS__ forwards every argument
 #define SLog2(...) do { if (debugLevel >= 2) SDL_Log(__VA_ARGS__); } while (0) //__VA_ARGS__ forwards every argument
 
+template<typename N> requires std::is_arithmetic_v<N>
+[[nodiscard]] static constexpr int toInt(N f) { return static_cast<int>(std::lround(f)); }
 
-/**
- *@file GlobalVariables.h
- *@brief File holding global variables, functions and macros
- */
+template<typename N> requires std::is_arithmetic_v<N>
+Int3 toInt3(Vector<N> vector) {
+    if constexpr (std::same_as<N, int>) {
+        return Int3{vector.x, vector.y, vector.z};
+    }
+
+    return Int3(toInt(vector.x), toInt(vector.y), toInt(vector.z));
+}
+
+template<typename N> requires std::is_arithmetic_v<N>
+Vector<N> toVector(Int3 int3) {
+    if constexpr (std::same_as<N, int>) {
+        return Vector{int3.a, int3.b, int3.c};
+    }
+
+    return Vector<N>(static_cast<N>(int3.a),
+                     static_cast<N>(int3.b),
+                     static_cast<N>(int3.c));
+}
 
 ///Returns a downwards vector / opposite to world up
-inline constexpr Vector GetGravityVector() {
-    return Vector(0, -1, 0) * 9.81f;
+template<typename N = float> requires std::is_arithmetic_v<N>
+inline constexpr Vector<N> GetGravityVector() {
+    return Vector<N>(0, -1, 0) * 9.81f;
 }
 
 /**
@@ -58,10 +78,14 @@ template<std::floating_point N>
     return value * std::pow(y, 2);
 }
 
-[[nodiscard]] static constexpr int toInt(float f) { return static_cast<int>(std::lround(f)); }
+template<typename N, typename N2> requires std::is_arithmetic_v<N> and std::is_arithmetic_v<N2>
+[[nodiscard]] static constexpr Vector<N2> ConvertFromTo(Vector<N> vector) {
+    if constexpr (std::same_as<N, N2>) {
+        return vector;
+    }
 
-template<typename N>
-[[nodiscard]] static constexpr int toInt(N f) { return static_cast<int>(std::lround(f)); }
+    return Vector<N2>(static_cast<N2>(vector.x), static_cast<N2>(vector.y), static_cast<N2>(vector.z));
+}
 
 /**
  *@enum AppLogCategory
@@ -70,6 +94,20 @@ template<typename N>
 enum AppLogCategory {
     APP_LOG_CATEGORY_GENERIC = SDL_LOG_CATEGORY_APPLICATION,
     APP_LOG_CATEGORY_VIDEO = SDL_LOG_CATEGORY_VIDEO
+};
+
+/**
+ * @enum ObjTextFileStage
+ * @brief Describes stages of an .obj file
+ */
+enum ObjTextFileStage {
+    PreObject = 0,
+    ObjectInit = 1,
+    ObjectVerticies = 2,
+    ObjectVerticieNormals = 3,
+    ObjectVerticiesTangents = 4,
+    ObjectMaterial = 5,
+    ObjectFaces = 6
 };
 
 inline float kMoveSpeed = 1.75f;
@@ -87,6 +125,7 @@ inline constexpr float noiseFrequency = 0.03f;
 inline constexpr float noiseAmplitude = 2.f;
 inline constexpr double generationPowerBase = 1.64;
 inline constexpr float worldGenerationDensity = 1.5f;
+inline constexpr int maxTrenchExits = 10; //10 exits. 0 is reserved for error/no value, so first one stars at 1
 
 inline constexpr float defaultScreenWidth = 1920;
 inline constexpr float defaultScreenHeight = 1080;

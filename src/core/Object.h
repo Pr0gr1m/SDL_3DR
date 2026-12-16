@@ -23,7 +23,7 @@ public:
     //     }
     // }
 
-    Object(Mesh *m1, Vector pos) : mesh(m1), Position(pos), alpha(0), beta(0), gamma(0) {
+    Object(Mesh *m1, Vector<float> pos) : mesh(m1), Position(pos), alpha(0), beta(0), gamma(0) {
         // float alpha = 0, beta = 0, gamma = 0;
         //
         // float cx = cos(alpha), sx = sin(alpha);
@@ -48,7 +48,7 @@ public:
         // };
     }
 
-    Object(Mesh *mesh, Vector position, Vector rotAngle) : mesh(mesh), Position(position), alpha(rotAngle.x), beta(rotAngle.y), gamma(rotAngle.z) {
+    Object(Mesh *mesh, Vector<float> position, Vector<float> rotAngle) : mesh(mesh), Position(position), alpha(rotAngle.x), beta(rotAngle.y), gamma(rotAngle.z) {
         // float alpha = rotAngle.z;
         // float beta = rotAngle.y;
         // float gamma = rotAngle.x;
@@ -78,12 +78,19 @@ public:
     Mesh *mesh;
 
     ///Objects world position
-    Vector Position;
+    Vector<float> Position{};
 
     ///Objects rotation matrix
     float alpha, beta, gamma;
 
+    ///optional - to be replaced with objectData of some sort like NBT
     BlockType blockType = Dirt;
+
+    bool debug = false;
+
+    bool operator==(const Object &other) const {
+        return Position == other.Position && mesh == other.mesh;
+    }
 };
 
 

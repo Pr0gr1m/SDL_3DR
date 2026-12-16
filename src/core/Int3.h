@@ -1,12 +1,8 @@
 #ifndef SDL1_INT2_H
 #define SDL1_INT2_H
 
-#include "Vector.h"
 #include <functional>
 #include <cstddef>
-#include <expected>
-#include <functional>
-#include <iomanip>
 #include <iostream>
 #include <string>
 #include <unordered_set>
@@ -26,12 +22,6 @@ public:
 
     Int3(int a, int b, int c) : a(a), b(b), c(c) {
     }
-
-    /**
-     *Returns a vector containing same fields as this Int3 instance
-     *@returns A vector
-     */
-    Vector toVector() const;
 
     bool operator==(const Int3 &other) const {
         return (a == other.a) && (b == other.b) && (c == other.c);

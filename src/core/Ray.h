@@ -1,6 +1,7 @@
 #ifndef SDL1_RAY_H
 #define SDL1_RAY_H
 #include "Block.h"
+#include "Object.h"
 #include "Vector.h"
 
 /**
@@ -9,9 +10,9 @@
  */
 struct Ray {
     ///Ray's position / starting point
-    Vector position;
+    Vector<float> position;
     ///Ray's dirrection
-    Vector direction;
+    Vector<float> direction;
 };
 
 /**
@@ -26,7 +27,9 @@ struct RaycastHit {
     BlockType blockType{};
 
     ///Hit block's world position
-    Vector blockPosition{};
+    Vector<float> hitPosition{};
+
+    Object *hitObject;
 };
 
 // #ifndef RaycastHit_NULL_H

@@ -3,7 +3,8 @@
 #include "Vector.h"
 
 //Box bounds
+template<typename N = float> requires std::is_arithmetic_v<N>
 struct Bounds {
-    Vector topLeftForwardCorner; //+X +Y +Z
+    Vector<float> topLeftForwardCorner; //+X +Y +Z
 };
 #endif //SDL1_BOUNDS_H

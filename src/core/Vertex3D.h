@@ -10,12 +10,12 @@
  */
 class Vertex3D {
 public:
-    Vector Position;
+    Vector<float> Position{};
     SDL_FColor Color{0, 0, 0, 0};
-    Vector Normal;
+    Vector<float> Normal;
     float TexCoordU = 0.f;
     float TexCoordV = 0.f;
-    Vector Tangent;
+    Vector<float> Tangent;
 };
 
 static_assert(sizeof(Vertex3D) == 60, "Vertex3D must match the packed GPU vertex layout");

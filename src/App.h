@@ -1,5 +1,6 @@
 #pragma once
 #include <memory>
+#include <random>
 #include <thread>
 #include <vector>
 #include <SDL3/SDL.h>
@@ -9,7 +10,9 @@
 #include "core/Camera.h"
 #include "core/Ray.h"
 #include "core/Chunk.h"
-#include "core/ChunkManager.h"
+#include "core/EnviromentManager.h"
+#include "core/GenericParticleSystem.h"
+#include "core/ObjectsManager.h"
 #include "core/ParticleSystem.h"
 #include "core/Player.h"
 #include "core/SkyStarsParticleSystem.h"
@@ -21,11 +24,11 @@
  */
 class App {
 public:
-    void MoveCameraHorizontal(const Vector &localDirection, float distance);
+    void MoveCameraHorizontal(const Vector<float> &localDirection, float distance);
 
-    void MoveCameraWithForce(const Vector &forceDir, float mag);
+    void MoveCameraWithForce(const Vector<float> &forceDir, float mag);
 
-    void RotateCameraLocal(Vector degreesCameraEulerAngle);
+    void RotateCameraLocal(Vector<float> degreesCameraEulerAngle);
 
     void MoveCameraBasedOnStates();
 
@@ -38,6 +41,8 @@ public:
 
     ///Iterates over application
     SDL_AppResult Iterate();
+
+    GenericParticleSystem<particleSystemMaxParticles> *SpawnGenericParticleSystem(Vector<float> position, Vector<float> normal, float angleAllowance);
 
     ///Observer on event
     SDL_AppResult Event(const SDL_Event *event);
@@ -74,8 +79,8 @@ private:
     std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> m_Window;
     std::unique_ptr<SDL_GPUDevice, decltype(&SDL_DestroyGPUDevice)> m_gpuDevice;
 
-    std::unique_ptr<ChunkManager> chunkManager;
     std::unique_ptr<TextureManager> textureManager;
+    std::unique_ptr<EnvironmentManager> environmentManager;
 
     std::unique_ptr<Camera> sceneCamera = nullptr;
 
@@ -84,7 +89,7 @@ private:
     std::vector<std::unique_ptr<ParticleSystem<particleSystemMaxParticles> > > particleSystems;
     std::unique_ptr<SkyStarsParticleSystem<skyStarsMaxParticles> > skyStarsParticleSystem;
 
-    Vector cubeVerticies[8] =
+    Vector<float> cubeVerticies[8] =
     {
         {0.5f, 0.5f, 0.5f}, {-0.5f, 0.5f, 0.5f}, {-0.5f, 0.5f, -0.5f}, {0.5f, 0.5f, -0.5f},
         {0.5f, -0.5f, 0.5f}, {-0.5f, -0.5f, 0.5f}, {-0.5f, -0.5f, -0.5f}, {0.5f, -0.5f, -0.5f}
@@ -114,26 +119,32 @@ private:
     SDL_AppResult OnUpdate();
 
     // void ConstructChunkAt(int, int, bool flat = false) const;
-    void ConstructChunkLineAtPosition(Vector, bool flat = false) const;
+    void ConstructChunkLineAtPosition(Vector<int>, bool flat = false) const;
 
-    [[nodiscard]] RaycastHit CheckIsPointInsideAny(Vector) const;
+    [[nodiscard]] static RaycastHit CheckIsPointInsideAny(Vector<float>);
 
     /**
      * Raycasts a ray using DDA algorythm and returns a result
      * @param origin Ray's orign
      * @param dir Ray's normalized direction
      * @param maxDistance Maximum distance in blocks / roughly
-     * @param fullDebug Full debug?
      * @return If success, returns a raycasthit with collision information else returns RaycastHit_NULL
      */
-    [[nodiscard]] RaycastHit RaycastRay(Vector origin, Vector dir, float maxDistance = 1) const;
+    [[nodiscard]] static RaycastHit RaycastRay(Vector<float> origin, Vector<float> dir, float maxDistance = 1);
 
     /**
-     * Tries loading an object from a .obj file.
-     * Object must be destroyed with delete.
+     * Tries loading an object from multiple .obj files stored in array.
+     * Object must be later destroyed with delete.
      * @return
      */
-    [[nodiscard]] Object *loadObjectFromBlenderFIle(const std::string &) const;
+    void loadObjectsFromBlenderFIle(const std::string *, const size_t &);
+
+    /**
+     * Tries loading an object from a singular .obj files stored in array.
+     * Object must be later destroyed with delete.
+     * @return Pointer to the object created on the heap
+     */
+    [[nodiscard]] Object *loadObjectsFromBlenderFIle(const std::string &) const;
 
     std::unique_ptr<ChunkMeshStore> chunkMeshStore;
 
@@ -150,24 +161,20 @@ private:
 
     char *basePath;
 
-    const char *kVertexShaderPath = {"shaders/vertex.spv"};
-    const char *kFragmentShaderPath = {"shaders/fragment.spv"};
-    const char *kBlandColourShaderPath = {"shaders/blandColour.spv"};
-
     FrameProfiler frameProfiler{kFreeModeProfilerWindowFrames};
     const char *presentModeName = "unknown";
 
     bool benchmarkActive = false;
     Uint64 benchmarkFrame = 0;
-    Vector benchmarkSavedPosition;
+    Vector<float> benchmarkSavedPosition;
 
-    Object *createdObject;
+    std::vector<Object *> loadedObjects;
 
     std::vector<Int3> toBeConstructedChunkPositions;
     std::mutex chunkQueueMutex;
 
     std::jthread chunkConstructionThread;
-    Vector cameraPositionSnapshot;
+    Vector<float> cameraPositionSnapshot;
 
     void BuildToBeConstructedChunks();
 
@@ -180,6 +187,10 @@ private:
     ///Logs the profiler header describing mode, present mode, build and world size
     void LogProfilerHeader() const;
 
-    ///Checks camera position to create new chunks
-    void UpdateMovementAndCreateNewChunks();
+    static void ConstructTrenches();
+
+    ///Generates trench boolean map of chunk
+    static auto ConstructTrenchInChunk(int, unsigned int) -> bool (*)[ObjectsManager::chunkSizeXYZ];
+
+    //weird way of declaring function
 };

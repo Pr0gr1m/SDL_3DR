@@ -38,24 +38,24 @@ public:
     ~Camera() = default;
 
     ///Camera's current position
-    Vector Position = Vector(0, 0, 0);
+    Vector<float> Position{0, 0, 0};
 
     ///Camera's pitch, yaw and roll
     float pitch{}, yaw{}, roll{};
 
     ///World up
-    Vector worldUp = Vector(0, 1, 0);
+    Vector<float> worldUp{0, 1, 0};
     ///Camera's local forward in global space
-    Vector forward;
+    Vector<float> forward;
     ///Camera's local right in global space
-    Vector right;
+    Vector<float> right;
     ///Camera's local up in global space
-    Vector up;
+    Vector<float> up;
 
     ///Map of all move states
     std::map<MoveStates, bool> currentMoveStates;
 
-    ///Camera's FOV
+    ///Camera's FOV, default 80
     float fovY = 80;
     ///Camera's near plane distance
     float near = 0.1f;
@@ -69,7 +69,7 @@ public:
     Uint64 deltaTimeMS{};
 
     ///Current camera velocity
-    Vector cameraVelocity = Vector(0, 0, 0);
+    Vector<float> cameraVelocity{0, 0, 0};
 
     ///Camera's mass, only divides force when adding it to velocity
     double cameraMass = 10.00;
@@ -90,18 +90,18 @@ public:
     ///Camera's frustrum planes
     std::array<FrustrumPlane, 6> frustrumPlanes{};
     ///Camera's frustrum corners
-    std::array<Vector, 8> frustrumCorners;
+    std::array<Vector<float>, 8> frustrumCorners;
 
     Camera(float p, float y, float r) : pitch(p), yaw(y), roll(r) {
         UpdateDirectionVectors();
     }
 
-    Camera(Vector positon, float pitch, float yaw, float roll) : Position(positon), pitch(pitch), yaw(yaw), roll(roll) {
+    Camera(Vector<float> positon, float pitch, float yaw, float roll) : Position(positon), pitch(pitch), yaw(yaw), roll(roll) {
         currentMoveStates = std::map<MoveStates, bool>();
         UpdateDirectionVectors();
     };
 
-    Camera(Vector positon, float pitch, float yaw, float roll, float aspect) : Position(positon), pitch(pitch), yaw(yaw), roll(roll), aspect(aspect) {
+    Camera(Vector<float> positon, float pitch, float yaw, float roll, float aspect) : Position(positon), pitch(pitch), yaw(yaw), roll(roll), aspect(aspect) {
         currentMoveStates = std::map<MoveStates, bool>();
         UpdateDirectionVectors();
     };
@@ -127,7 +127,7 @@ public:
      *@param force Normalized force vector
      *@param magnitude Force vector magnitude
      */
-    void AddForceThisTick(Vector force, float magnitude);
+    void AddForceThisTick(Vector<float> force, float magnitude);
 
     ///Adds a force
 
@@ -135,7 +135,7 @@ public:
      *Adds a force to a camera velocity
      *@param force Force vector
      */
-    void AddForceThisTick(Vector force);
+    void AddForceThisTick(Vector<float> force);
 
     /**
      *Updates camera's poisition based on its current velocity
@@ -155,7 +155,7 @@ public:
      *@param point Global point to check
      *@returns If the point is inside every frustrum plane it returns true, otherwise false
      */
-    [[nodiscard]] bool IsPointInFrustum(const Vector &point) const;
+    [[nodiscard]] bool IsPointInFrustum(const Vector<float> &point) const;
 
     /**
      *Returns camera's view 4x4 matrix
@@ -200,7 +200,7 @@ public:
      *Resets camera velocity with 0 values in a specific axis if same parameters axis is greater than 0
      *@param axis Axis
      */
-    void ResetVelocityAlongWorldAxis(Vector axis);
+    void ResetVelocityAlongWorldAxis(Vector<float> axis);
 };
 
 

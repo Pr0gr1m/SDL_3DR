@@ -13,7 +13,9 @@
 #include <list>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <ranges>
+#include <regex>
 #include <thread>
 #include <utility>
 
@@ -25,6 +27,9 @@
 #include "core/GenericParticleSystem.h"
 #include "core/Matrix4D.h"
 #include "core/Vertex3D.h"
+#include "core/ShaderHelper.h"
+#include "core/ChunkMesher.h"
+#include "core/Face.h"
 
 //POSITION IS FROM -1 TO 1
 //COLOR FROM 0 to 1
@@ -49,6 +54,7 @@ inline constexpr int groundZeroYLevel = -2; //only 1 chunk for test
 //TODO: Add caching to texture manager, maybe some CMake commands to recache
 //TODO: Optimize with diff. cullings
 //TODO: Add screen space GI?
+//TODO: replace file loading system with regex (regex101.com)
 
 // namespace {
 void App::BuildCameraFromState() {
@@ -56,7 +62,7 @@ void App::BuildCameraFromState() {
     cameraPositionSnapshot = sceneCamera->Position;
 }
 
-Vector HorizontalDirection(Vector direction) {
+Vector<float> HorizontalDirection(Vector<float> direction) {
     direction.y = 0.f;
     return direction.Normalized();
 }
@@ -68,8 +74,8 @@ inline constexpr float kBenchmarkOrbitRadius = 28.f;
 inline constexpr float kBenchmarkCameraHeight = 30.f;
 
 struct BenchmarkPose {
-    Vector position;
-    Vector lookDegrees;
+    Vector<float> position;
+    Vector<float> lookDegrees;
 };
 
 //Orbit around the middle of the four starting chunks; holds still for the first frames of every loop
@@ -104,15 +110,23 @@ bool IsChunkInFrustum(const Camera &camera, const Int3 &chunkLookup) {
         static_cast<float>(chunkLookup.b) - kBlockHalfExtent,
         static_cast<float>(chunkLookup.c) - kBlockHalfExtent
     };
-    constexpr float chunkExtent = static_cast<float>(ChunkManager::chunkSizeXYZ);
+    constexpr auto chunkExtent = static_cast<float>(ObjectsManager::chunkSizeXYZ);
 
-    for (const auto &plane: camera.frustrumPlanes) {
-        //Corner furthest along the plane normal, if even that one is behind the plane the box is outside
+
+    //for (const auto &plane: camera.frustrumPlanes) {
+    //Corner furthest along the plane normal, if even that one is behind the plane the box is outside
+    //const float x = plane.A >= 0.f ? minCorner[0] + chunkExtent : minCorner[0];
+    //const float y = plane.B >= 0.f ? minCorner[1] + chunkExtent : minCorner[1];
+    //const float z = plane.C >= 0.f ? minCorner[2] + chunkExtent : minCorner[2];
+    //if (plane.A * x + plane.B * y + plane.C * z + plane.D < 0.f) return false;
+    //}
+
+    std::ranges::all_of(camera.frustrumPlanes, [&](const auto &plane) {
         const float x = plane.A >= 0.f ? minCorner[0] + chunkExtent : minCorner[0];
         const float y = plane.B >= 0.f ? minCorner[1] + chunkExtent : minCorner[1];
         const float z = plane.C >= 0.f ? minCorner[2] + chunkExtent : minCorner[2];
-        if (plane.A * x + plane.B * y + plane.C * z + plane.D < 0.f) return false;
-    }
+        return (plane.A * x + plane.B * y + plane.C * z + plane.D < 0.f);
+    });
 
     return true;
 }
@@ -133,15 +147,16 @@ int BlockCoordinateFromPoint(const float point) {
     return static_cast<int>(std::floor(point + kBlockHalfExtent));
 }
 
-Vector BlockPositionFromPoint(const Vector &point) {
-    return Vector(
+template<typename N> requires std::is_arithmetic_v<N>
+Vector<N> BlockPositionFromPoint(const Vector<N> &point) {
+    return Vector<N>(
         static_cast<float>(BlockCoordinateFromPoint(point.x)),
         static_cast<float>(BlockCoordinateFromPoint(point.y)),
         static_cast<float>(BlockCoordinateFromPoint(point.z))
     );
 }
 
-void App::MoveCameraHorizontal(const Vector &localDirection, const float distance) {
+void App::MoveCameraHorizontal(const Vector<float> &localDirection, const float distance) {
     sceneCamera->UpdateDirectionVectors();
     const Vector worldOffset =
             (HorizontalDirection(sceneCamera->right) * localDirection.x) +
@@ -152,11 +167,11 @@ void App::MoveCameraHorizontal(const Vector &localDirection, const float distanc
     }
 }
 
-void App::MoveCameraWithForce(const Vector &forceDir, const float mag) {
+void App::MoveCameraWithForce(const Vector<float> &forceDir, const float mag) {
     sceneCamera->AddForceThisTick(forceDir, mag);
 }
 
-void App::RotateCameraLocal(const Vector degreesCameraEulerAngle) {
+void App::RotateCameraLocal(const Vector<float> degreesCameraEulerAngle) {
     sceneCamera->pitch = degreesCameraEulerAngle.x;
     sceneCamera->yaw = degreesCameraEulerAngle.y;
     sceneCamera->roll = degreesCameraEulerAngle.z;
@@ -182,11 +197,11 @@ void App::MoveCameraBasedOnStates() {
     }
 
     if (sceneCamera->GetMoveState(Camera::Up)) {
-        MoveCameraWithForce(GetGravityVector().Normalized().Negated(), kJumpForceMagnitude);
+        MoveCameraWithForce(GetGravityVector<float>().Normalized().Negated(), kJumpForceMagnitude);
     }
 
     if (sceneCamera->GetMoveState(Camera::Down)) {
-        MoveCameraWithForce(GetGravityVector().Normalized(), kJumpForceMagnitude);
+        MoveCameraWithForce(GetGravityVector<float>().Normalized(), kJumpForceMagnitude);
     }
 }
 
@@ -291,9 +306,9 @@ SDL_AppResult App::Init() {
         presentModeName = "unknown";
     }
 
-    std::string vPath = std::string(basePath) + kVertexShaderPath;
-    std::string fPath = std::string(basePath) + kFragmentShaderPath;
-    std::string bPath = std::string(basePath) + kBlandColourShaderPath;
+    std::string vPath = std::string(basePath) + std::string(ShaderHelper::kVertexShaderPath);
+    std::string fPath = std::string(basePath) + std::string(ShaderHelper::kFragmentShaderPath);
+    std::string bPath = std::string(basePath) + std::string(ShaderHelper::kBlandColourShaderPath);
 
     size_t vertexShaderCodeSize;
     void *vertexShaderCode = SDL_LoadFile(vPath.c_str(), &vertexShaderCodeSize);
@@ -360,7 +375,7 @@ SDL_AppResult App::Init() {
         return FAILURE;
     }
 
-    SLog2("Loaded fragment shader from %s, size: %zu", fPath.c_str(), lineFragmentCodeSize);
+    SLog2("Loaded line fragment shader from %s, size: %zu", fPath.c_str(), lineFragmentCodeSize);
 
     SDL_GPUShaderCreateInfo lineFragmentCreationInfo{
         .code_size = lineFragmentCodeSize,
@@ -409,7 +424,7 @@ SDL_AppResult App::Init() {
         return FAILURE;
     }
 
-    SLog2("Loaded vertex shader from %s, size: %zu", bPath.c_str(), vertexShaderCodeSize);
+    SLog2("Loaded fragment shader from %s, size: %zu", bPath.c_str(), vertexShaderCodeSize);
     SDL_GPUShaderCreateInfo blandColourShaderInfo{
         .code_size = blandColourShaderSize,
         .code = static_cast<Uint8 *>(blandColourShaderCode),
@@ -604,7 +619,6 @@ SDL_AppResult App::Init() {
     this->player = std::make_unique<Player>();
 
     SLog2("Creating managers...");
-    this->chunkManager = std::make_unique<ChunkManager>();
     this->textureManager = std::make_unique<TextureManager>(this->basePath);
 
     //texture manager config - to be replaced with threaded loading system and caching
@@ -620,22 +634,36 @@ SDL_AppResult App::Init() {
     toBeConstructedChunkPositions.reserve(8);
 
     //Construct default chunk
-    ConstructChunkLineAtPosition(Vector(0, 0, 0));
+    ConstructChunkLineAtPosition(Vector<int>(0, 0, 0));
 
-    //this->createdObject = loadObjectFromBlenderFIle("models/cube");
-    if (createdObject) {
-        auto foundChunk = this->chunkManager->findChunk(ChunkManager::chunkLookupFromBlockPosition(this->createdObject->Position));
+    std::string captureList[]{"models/sekretysalepsze"};
 
-        if (foundChunk == nullptr) {
-            SDL_LogWarn(APP_LOG_CATEGORY_GENERIC, "No chunk found for created object");
-            delete createdObject->mesh->triangles;
-            delete createdObject;
-            createdObject = nullptr;
-        } else {
-            foundChunk->tryInsert({createdObject->Position}, *this->createdObject);
+    loadObjectsFromBlenderFIle(captureList, 1);
+    //TODO: replace erase because it is during for loop of loadedObjects
+    for (auto createdObject: loadedObjects) {
+        if (createdObject) {
+            createdObject->Position = Vector<float>(2, 5, 2);
+            createdObject->debug = true;
+
+            auto foundChunk = ObjectsManager::findChunk(ObjectsManager::chunkLookupFromBlockPosition(createdObject->Position));
+
+            SDL_Log("Object at %f,%f,%f has chunk at %i,%i,%i", createdObject->Position.x, createdObject->Position.y, createdObject->Position.z, foundChunk->atPosition.x, foundChunk->atPosition.y, foundChunk->atPosition.z);
+            if (foundChunk == nullptr) {
+                SDL_LogWarn(APP_LOG_CATEGORY_GENERIC, "No chunk found for created object");
+                delete[] createdObject->mesh->triangles;
+                delete[] createdObject->mesh->verticies;
+                delete createdObject->mesh;
+                loadedObjects.erase(std::ranges::remove(loadedObjects, createdObject).begin(), loadedObjects.end());
+
+                delete createdObject;
+                createdObject = nullptr;
+            } else {
+                foundChunk->tryInsert({createdObject->Position}, *createdObject);
+            }
         }
     }
 
+    SLog2("Creating chunk construction jthread %llums...", SDL_GetTicks());
     chunkConstructionThread = std::jthread([this](const std::stop_token &st) {
         int safetyLimit = 0;
         while (!st.stop_requested()) {
@@ -645,34 +673,34 @@ SDL_AppResult App::Init() {
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
             if (st.stop_requested()) break;
 
-            const Int3 chunkLookup = ChunkManager::chunkLookupFromBlockPosition(cameraPositionSnapshot.zeroY());
+            const Int3 chunkLookup = ObjectsManager::chunkLookupFromBlockPosition(cameraPositionSnapshot.zeroY());
 
             std::scoped_lock<std::mutex> lock(chunkQueueMutex); //lock because toBeConstructedChunkPositions
 
             //normal
-            toBeConstructedChunkPositions.push_back(chunkLookup + (Int3(-1, 0, 0) * ChunkManager::chunkSizeXYZ).zeroY());
-            toBeConstructedChunkPositions.push_back(chunkLookup + (Int3(1, 0, 0) * ChunkManager::chunkSizeXYZ).zeroY());
+            toBeConstructedChunkPositions.push_back(chunkLookup + (Int3(-1, 0, 0) * ObjectsManager::chunkSizeXYZ).zeroY());
+            toBeConstructedChunkPositions.push_back(chunkLookup + (Int3(1, 0, 0) * ObjectsManager::chunkSizeXYZ).zeroY());
 
-            toBeConstructedChunkPositions.push_back(chunkLookup + (Int3(0, 0, 1) * ChunkManager::chunkSizeXYZ).zeroY());
-            toBeConstructedChunkPositions.push_back(chunkLookup + (Int3(0, 0, -1) * ChunkManager::chunkSizeXYZ).zeroY());
+            toBeConstructedChunkPositions.push_back(chunkLookup + (Int3(0, 0, 1) * ObjectsManager::chunkSizeXYZ).zeroY());
+            toBeConstructedChunkPositions.push_back(chunkLookup + (Int3(0, 0, -1) * ObjectsManager::chunkSizeXYZ).zeroY());
 
             //diagnal
-            toBeConstructedChunkPositions.push_back(chunkLookup + (Int3(-1, 0, -1) * ChunkManager::chunkSizeXYZ).zeroY());
-            toBeConstructedChunkPositions.push_back(chunkLookup + (Int3(1, 0, -1) * ChunkManager::chunkSizeXYZ).zeroY());
+            toBeConstructedChunkPositions.push_back(chunkLookup + (Int3(-1, 0, -1) * ObjectsManager::chunkSizeXYZ).zeroY());
+            toBeConstructedChunkPositions.push_back(chunkLookup + (Int3(1, 0, -1) * ObjectsManager::chunkSizeXYZ).zeroY());
 
-            toBeConstructedChunkPositions.push_back(chunkLookup + (Int3(-1, 0, 1) * ChunkManager::chunkSizeXYZ).zeroY());
-            toBeConstructedChunkPositions.push_back(chunkLookup + (Int3(1, 0, 1) * ChunkManager::chunkSizeXYZ).zeroY());
+            toBeConstructedChunkPositions.push_back(chunkLookup + (Int3(-1, 0, 1) * ObjectsManager::chunkSizeXYZ).zeroY());
+            toBeConstructedChunkPositions.push_back(chunkLookup + (Int3(1, 0, 1) * ObjectsManager::chunkSizeXYZ).zeroY());
         }
     });
 
-    SLog1("%zu chunks", chunkManager->worldChunks.size());
+    SLog1("%zu chunk/s", ObjectsManager::worldChunks.size());
 
-    SkyStarsParticleSystem<skyStarsMaxParticles> skyStarSystem(m_gpuDevice.get(), noise);
-    skyStarSystem.daytimeFade = 1;
+    //SkyStarsParticleSystem<skyStarsMaxParticles> skyStarSystem(m_gpuDevice.get(), noise);
+    //skyStarSystem.daytimeFade = 1;
 
-    std::array<Vector, skyStarsMaxParticles> particlePositions;
+    std::array<Vector<float>, skyStarsMaxParticles> particlePositions;
 
-    Vector epsilon = Vector(Epsilon, Epsilon, Epsilon);
+    const Vector<double> epsilon = Vector<double>(Epsilon, Epsilon, Epsilon);
 
     for (size_t i = 0; i < skyStarsMaxParticles; i += 1) {
         auto noiseCoords = Vector(1.24, 4.21, 2.41) * i + epsilon;
@@ -694,8 +722,8 @@ SDL_AppResult App::Init() {
         // particleScaleMultipliers[i] = noiseA;
     }
 
-    skyStarSystem.InsertParticlesByArray(&particlePositions[0], skyStarsMaxParticles);
-    this->skyStarsParticleSystem = std::make_unique<SkyStarsParticleSystem<skyStarsMaxParticles> >(skyStarSystem);
+    //skyStarSystem.InsertParticlesByArray(&particlePositions[0], skyStarsMaxParticles);
+    //this->skyStarsParticleSystem = std::make_unique<SkyStarsParticleSystem<skyStarsMaxParticles> >(skyStarSystem);
 
     chunkMeshStore = std::make_unique<ChunkMeshStore>(m_gpuDevice.get());
 
@@ -736,48 +764,46 @@ SDL_AppResult App::Iterate() {
     return CONTINUE;
 }
 
+GenericParticleSystem<particleSystemMaxParticles> *App::SpawnGenericParticleSystem(Vector<float> position, Vector<float> normal, float angleAllowance) {
+    constexpr size_t numBreakParticles = particleSystemMaxParticles;
+    auto *genericParticleSystem = new GenericParticleSystem<numBreakParticles>{m_gpuDevice.get(), 4};
+
+    return genericParticleSystem;
+}
+
 SDL_AppResult App::Event(const SDL_Event *event) {
     switch (event->type) {
         case SDL_EVENT_QUIT:
             return SUCCESS;
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
             if (SDL_GetWindowID(m_Window.get()) == event->window.windowID) //For multiple windows
-                //return OnQuit();
                 return SUCCESS;
             return CONTINUE;
         case SDL_EVENT_KEY_DOWN:
-            if (event->key.key == SDLK_C) {
-                sceneCamera->Position += Vector(0, 5, 0);
-            }
-
             if (event->key.key == SDLK_ESCAPE) {
                 return SUCCESS;
             }
             if (event->key.key == SDLK_W) {
-                //MoveCameraLocal(Vector(0.f, 0.f, 1.f), kCameraMoveStep);
                 sceneCamera->SetMoveState(Camera::Forward, true);
             }
 
             if (event->key.key == SDLK_S) {
-                // MoveCameraLocal(Vector(0.f, 0.f, -1.f), kCameraMoveStep);
                 sceneCamera->SetMoveState(Camera::Backward, true);
             }
 
             if (event->key.key == SDLK_A) {
-                // MoveCameraLocal(Vector(-1.f, 0.f, 0.f), kCameraMoveStep);
                 sceneCamera->SetMoveState(Camera::Left, true);
             }
 
             if (event->key.key == SDLK_D) {
-                // MoveCameraLocal(Vector(1.f, 0.f, 0.f), kCameraMoveStep);
                 sceneCamera->SetMoveState(Camera::Right, true);
             }
 
-            if (event->key.key == SDLK_SPACE) {
-                //auto raycastHit = RaycastRay(sceneCamera->Position, GetGravityVector().Normalized(), 1.5f);
-                //if (raycastHit.hit) {
-                //    sceneCamera->SetMoveState(Camera::Up, true);
-                //}
+            if (false && event->key.key == SDLK_SPACE) {
+                auto raycastHit = RaycastRay(sceneCamera->Position, GetGravityVector().Normalized(), kCameraHeightAboveGround);
+                if (raycastHit.hit) {
+                    sceneCamera->SetMoveState(Camera::Up, true);
+                }
             }
 
             if (event->key.key == SDLK_F) {
@@ -789,72 +815,57 @@ SDL_AppResult App::Event(const SDL_Event *event) {
             }
 
             if (event->key.key == SDLK_E) {
+                ConstructTrenches();
+                break;
                 Vector cameraLookVector = sceneCamera->forward;
 
                 auto result = RaycastRay(sceneCamera->Position, cameraLookVector.Normalized(), 5);
-                //hit and breakable
                 if (result.hit) {
-                    constexpr int numBreakParticles = particleSystemMaxParticles;
-                    std::array<Vector, numBreakParticles> breakParticlesPositions;
-                    std::array<Vector, numBreakParticles> breakParticlesUpNormal;
-                    std::array<Vector, numBreakParticles> breakParticlesVelocities;
+                    //spawn ground shot particle system
+                    const int numBreakParticles = particleSystemMaxParticles; //depending on materials
 
-                    std::array<float, numBreakParticles> breakParticleScaleMultipliers{};
-                    Vector epsilon = Vector(Epsilon, Epsilon, Epsilon);
-                    for (size_t i = 0; i < numBreakParticles; i += 1) {
-                        auto noiseCoords = result.blockPosition + epsilon + Vector(result.blockPosition.y * i * 1.37f, 0, i * 0.73f);
+                    if (numBreakParticles) {
+                        Vector particlesNormal;
+                        Mesh *hitObjMesh = result.hitObject->mesh;
 
-                        float noiseA = SimplexNoise::noise(noiseCoords.x, noiseCoords.z);
-                        float noiseB = SimplexNoise::noise(noiseCoords.z, noiseCoords.x);
+                        float maxDst{-1};
+                        Vector maxFaceNormal{};
+                        for (decltype(hitObjMesh->numTriangles) i = 0; i < hitObjMesh->numTriangles; i += 1) {
+                            auto triangle = hitObjMesh->triangles[i];
+                            Face face{hitObjMesh->verticies[triangle.a], hitObjMesh->verticies[triangle.b], hitObjMesh->verticies[triangle.c]};
 
-                        //noiseA *= 0.45f;
-                        //noiseB *= 0.45f;
+                            Vector faceCenter{
+                                hitObjMesh->verticies[triangle.a].x + hitObjMesh->verticies[triangle.b].x + hitObjMesh->verticies[triangle.c].x,
+                                hitObjMesh->verticies[triangle.a].y + hitObjMesh->verticies[triangle.b].y + hitObjMesh->verticies[triangle.c].y,
+                                hitObjMesh->verticies[triangle.a].z + hitObjMesh->verticies[triangle.b].z + hitObjMesh->verticies[triangle.c].z
+                            };
 
-                        noiseA *= 0.05f;
-                        noiseB *= 0.05f;
+                            float dstSquared = std::sqrt((faceCenter - result.hitPosition).Magnitude());
+                            if (maxDst > dstSquared) {
+                                maxDst = dstSquared;
+                                maxFaceNormal = face.GetFaceNormal();
+                            }
+                        }
 
-                        Vector particlePosition = Vector(noiseA, 0.45f, noiseB); //to be used later
-                        breakParticlesPositions[i] = particlePosition;
-
-                        noiseCoords += result.blockPosition + epsilon + Vector(i * 1.33f, 0, i * 0.71f);
-
-                        noiseA = SimplexNoise::noise(noiseCoords.x, noiseCoords.z);
-                        noiseB = SimplexNoise::noise(noiseCoords.z, noiseCoords.x);
-
-                        noiseA = std::fabs(noiseA) * (particlePosition.x > 0 ? 1.f : -1.f);
-                        noiseA = std::fabs(noiseA) * (particlePosition.z > 0 ? 1.f : -1.f);
-
-                        noiseCoords += result.blockPosition + epsilon + Vector(i * 1.33f, i * 2.79f, i * 0.71f);
-
-                        breakParticlesVelocities[i] = Vector(noiseA, .75f, noiseB).Normalized() * 1.25f;
-
-                        noiseA = SimplexNoise::noise(noiseCoords.x, noiseCoords.z);
-                        noiseA = std::fmod(noiseA, 1.15) + 0.85;
-
-                        noiseCoords += result.blockPosition + epsilon + Vector(i * 1.37f, 0, i * 0.73f);
-
-                        breakParticleScaleMultipliers[i] = noiseA;
-
-                        breakParticlesUpNormal[i] = Vector(0, 1, 0);
+                        SpawnGenericParticleSystem(result.hitPosition, maxFaceNormal, 10);
                     }
-
-                    GenericParticleSystem<particleSystemMaxParticles> genericBreakEffect{m_gpuDevice.get(), 4000};
-                    genericBreakEffect.worldOffset = result.blockPosition + Vector(0, -0.5f, 0); //add half since its block
-                    // genericBreakEffect.collisionType = GenericParticleSystem<20>::Advanced;
-                    genericBreakEffect.chunkManager.emplace(chunkManager.get());
-
-                    genericBreakEffect.InsertParticlesByArray(&breakParticlesPositions[0], &breakParticlesUpNormal[0], &breakParticlesVelocities[0], &breakParticleScaleMultipliers[0], numBreakParticles);
-
-                    genericBreakEffect.UpdateParticleSystem();
-                    this->particleSystems.push_back(std::make_unique<GenericParticleSystem<particleSystemMaxParticles> >(std::move(genericBreakEffect)));
-
-                    chunkManager->removeBlock(result.blockPosition);
-                    player->CollectBlock(result.blockType, true);
                 }
             }
 
             if (event->key.key == SDLK_LSHIFT || event->key.key == SDLK_RSHIFT) {
                 kMoveSpeed = kRunSpeed;
+            }
+
+            if (event->button.type == SDL_BUTTON_RIGHT || event->button.down) {
+                sceneCamera->fovY = 15;
+            }
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            if (event->button.type == SDL_BUTTON_RIGHT || event->button.down) {
+                sceneCamera->fovY = 15;
+            }
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+            if (event->button.type == SDL_BUTTON_RIGHT || !event->button.down) {
+                sceneCamera->fovY = 80;
             }
 
             break;
@@ -975,9 +986,16 @@ void App::Quit(SDL_AppResult result) {
         SDL_free(basePath);
     }
 
-    if (createdObject) {
-        delete createdObject;
-        createdObject = nullptr;
+    for (const auto &loadedObject: loadedObjects) {
+        if (loadedObject == nullptr) continue; //idk why it would be like this but should be checked
+
+        if (loadedObject->mesh) {
+            delete []loadedObject->mesh->triangles;
+            delete []loadedObject->mesh->verticies;
+            delete loadedObject->mesh;
+        }
+
+        delete loadedObject;
     }
 
     if (noise) {
@@ -986,7 +1004,6 @@ void App::Quit(SDL_AppResult result) {
     }
 
     cubeMesh.reset();
-    chunkManager.reset();
     textureManager.reset();
 
     auto endTickDuration = (SDL_GetTicks() - quitStartTicks);
@@ -1004,16 +1021,16 @@ void App::BuildToBeConstructedChunks() {
     std::scoped_lock lock(chunkQueueMutex);
 
     for (const auto &chunkPosition: toBeConstructedChunkPositions) {
-        if (chunkManager->findChunk(chunkPosition) == nullptr) {
-            ConstructChunkLineAtPosition(chunkPosition.toVector());
+        if (ObjectsManager::findChunk(chunkPosition) == nullptr) {
+            ConstructChunkLineAtPosition(toVector<int>(chunkPosition));
 
-            auto lookup = ChunkManager::chunkLookupFromBlockPosition(chunkPosition.toVector());
-            chunkManager->markNeighborDirty(lookup, 0, 1);
-            chunkManager->markNeighborDirty(lookup, 0, -1);
-            chunkManager->markNeighborDirty(lookup, 1, 1);
-            chunkManager->markNeighborDirty(lookup, 1, -1);
-            chunkManager->markNeighborDirty(lookup, 2, 1);
-            chunkManager->markNeighborDirty(lookup, 2, -1);
+            auto lookup = ObjectsManager::chunkLookupFromBlockPosition(toVector<float>(chunkPosition));
+            ObjectsManager::markNeighborDirty(lookup, 0, 1);
+            ObjectsManager::markNeighborDirty(lookup, 0, -1);
+            ObjectsManager::markNeighborDirty(lookup, 1, 1);
+            ObjectsManager::markNeighborDirty(lookup, 1, -1);
+            ObjectsManager::markNeighborDirty(lookup, 2, 1);
+            ObjectsManager::markNeighborDirty(lookup, 2, -1);
         }
     }
 
@@ -1055,54 +1072,282 @@ void App::LogProfilerHeader() const {
 #ifdef NDEBUG
     SDL_Log("[Profiler] header: mode=%s present=%s NDEBUG=%s compiler=%s debugLevel=%d worldChunks=%zu chunkMap=%zu",
             benchmarkActive ? "benchmark" : "free", presentModeName, kNdebugState, kCompilerVersion, debugLevel,
-            chunkManager ? chunkManager->worldChunks.size() : 0, chunkManager ? chunkManager->chunkMap.size() : 0);
+            objectsManager ? objectsManager->worldChunks.size() : 0, objectsManager ? objectsManager->chunkMap.size() : 0);
 #else
     SDL_Log("[Profiler] header: mode=%s present=%s compiler=%s debugLevel=%d worldChunks=%zu chunkMap=%zu",
             benchmarkActive ? "benchmark" : "free", presentModeName, kCompilerVersion, debugLevel,
-            chunkManager ? chunkManager->worldChunks.size() : 0, chunkManager ? chunkManager->chunkMap.size() : 0);
+            ObjectsManager::worldChunks.size(), ObjectsManager::chunkMap.size());
 #endif
 }
 
-bool App::UploadDirtTexturesToGPU() {
-    // std::string colourTexturePath = std::string(basePath) + "..\\" + pathToColourTexture;
-    // std::string normalTexturePath = std::string(basePath) + "..\\" + pathToNormalTexture;
-    //
-    // SDL_Log("Creating and uploading GPU texture from %s and %s", colourTexturePath.c_str(), normalTexturePath.c_str());
-    // SDL_IOStream *colourTextureStream = SDL_IOFromFile(colourTexturePath.c_str(), "rb");
-    // SDL_IOStream *normalTextureStream = SDL_IOFromFile(normalTexturePath.c_str(), "rb");
-    //
-    // if (colourTextureStream == nullptr || normalTextureStream == nullptr) {
-    //     SDL_LogError(APP_LOG_CATEGORY_GENERIC, "Could not open texture: %s or %s", colourTexturePath.c_str(), normalTexturePath.c_str());
-    //     return false;
-    // }
-    //
-    // //Load surfaces of the files
-    // SDL_Surface *colourSurface = IMG_LoadJPG_IO(colourTextureStream);
-    // SDL_CloseIO(colourTextureStream);
-    //
-    // SDL_Surface *normalSurface = IMG_LoadJPG_IO(normalTextureStream);
-    // SDL_CloseIO(normalTextureStream);
-    //
-    // if (colourSurface == nullptr || normalSurface == nullptr) {
-    //     SDL_LogError(APP_LOG_CATEGORY_GENERIC, "IMG_LoadJPG_IO failed: %s", SDL_GetError());
-    //     return false;
-    // }
-    //
-    // //Convert surface's format as allegedly IMG_LoadJPG_IO may return surfaces with (random?) weird pixel formats
-    // SDL_Surface *convertedColourSurface = SDL_ConvertSurface(colourSurface, SDL_PIXELFORMAT_RGBA32);
-    // SDL_DestroySurface(colourSurface);
-    //
-    // SDL_Surface *convertedNormalSurface = SDL_ConvertSurface(normalSurface, SDL_PIXELFORMAT_RGBA32);
-    // SDL_DestroySurface(normalSurface);
-    //
-    // if (!convertedColourSurface || !convertedNormalSurface) {
-    //     SDL_LogError(APP_LOG_CATEGORY_GENERIC, "SDL_ConvertSurface failed");
-    //     SDL_DestroySurface(convertedColourSurface);
-    //     SDL_DestroySurface(convertedNormalSurface);
-    //
-    //     return false;
-    // }
+void App::ConstructTrenches() {
+    std::mt19937_64 generator(std::random_device{}());
+    bool chunksTrenchExitNumbers[3][3][4]{}; ///4 bits = 15 exits > 10 exits
 
+    //TODO: i admit this probably is not the best code i could do here. To be optimized
+
+    auto getExitOn = [&](int x, int y) -> int {
+        return (chunksTrenchExitNumbers[x][y][0] ? 1 : 0) +
+               (chunksTrenchExitNumbers[x][y][1] ? 2 : 0) +
+               (chunksTrenchExitNumbers[x][y][2] ? 4 : 0) +
+               (chunksTrenchExitNumbers[x][y][3] ? 8 : 0);
+    };
+
+    auto setExitOn = [&](int x, int y, int exitNumber) {
+        for (int b = 0; b < 4; ++b) {
+            chunksTrenchExitNumbers[x][y][b] = ((exitNumber >> b) & 1) != 0;
+        }
+    };
+
+    //first do corners
+    for (int X = 0; X < 3; X += 2) {
+        for (int Y = 0; Y < 3; Y += 2) {
+            if ((X == 0 && Y == 0)
+                || (X == 0 && Y == 2)
+                || (X == 2 && Y == 2)
+                || (X == 2 && Y == 0)) {
+                unsigned int number = generator() % (maxTrenchExits - 4) + 5;
+                SDL_Log("Doing corner %i, %i exit; %u", X, Y, number);
+
+                setExitOn(X, Y, number);
+                SDL_Log("Corner has value %i because %i,%i,%i,%i", getExitOn(X, Y),
+                        chunksTrenchExitNumbers[X][Y][0] ? 1 : 0,
+                        chunksTrenchExitNumbers[X][Y][1] ? 1 : 0,
+                        chunksTrenchExitNumbers[X][Y][2] ? 1 : 0,
+                        chunksTrenchExitNumbers[X][Y][3] ? 1 : 0);
+            }
+        }
+    }
+
+    int topLeftExits[]{1, 5, 6, 10};
+    int topRightExits[]{2, 5, 7, 9};
+    int bottomLeftExits[]{3, 6, 8, 9};
+    int bottomRightExits[]{4, 7, 8, 10};
+
+    auto containsExit = [&](int exit, int array[], int arraySize) {
+        return std::find(array, array + arraySize, exit) != array + arraySize;
+    };
+
+    auto checkExit = [&](int exit, int array[]) {
+        return exit != 0 && containsExit(exit, array, 4);
+    };
+
+    //then do borders
+    for (int x = 0; x < 3; x++) {
+        for (int y = 0; y < 3; y++) {
+            if ((x == 0 && y == 0) || (x == 0 && y == 2) || (x == 2 && y == 2) || (x == 2 && y == 0)) {
+                continue;
+            };
+
+            if (x == 0 || y == 0 || x == 2 || y == 2) {
+                //border but not corner
+
+                int exitOnBorderAbove{};
+                int exitOnBorderRight{};
+                if (y != 2 && y != 0) {
+                    exitOnBorderAbove = getExitOn(x, y - 1);
+                    if (exitOnBorderAbove == 0) {
+                        SDL_LogError(APP_LOG_CATEGORY_GENERIC, "Emergency 1 at %i,%i", x, y);
+                        return;
+                    }
+                }
+
+                if (x != 2 && x != 0) {
+                    exitOnBorderRight = getExitOn(x + 1, y);
+                    if (exitOnBorderRight == 0) {
+                        SDL_LogError(APP_LOG_CATEGORY_GENERIC, "Emergency 2 at %i,%i", x, y);
+                        return;
+                    }
+                }
+
+                std::vector<int> possibleExits;
+
+                //since order goes -> and down but no symbol for that, just check top left verticies
+                /*
+                if (checkExit(exitOnBorderAbove, bottomLeftExits) || checkExit(exitOnBorderRight, topRightExits)) {
+                    possibleExits.push_back(1);
+                }
+
+                if (checkExit(exitOnBorderAbove, bottomRightExits)) {
+                    possibleExits.push_back(2);
+                }
+
+                if (checkExit(exitOnBorderRight, bottomRightExits)) {
+                    possibleExits.push_back(3);
+                }
+
+                if (true) {
+                    possibleExits.push_back(4);
+                }
+                */
+
+                if (checkExit(exitOnBorderAbove, bottomLeftExits) || checkExit(exitOnBorderRight, topRightExits)) {
+                    possibleExits.push_back(5);
+                }
+
+                if (checkExit(exitOnBorderRight, topRightExits) || checkExit(exitOnBorderRight, bottomRightExits) || checkExit(exitOnBorderAbove, bottomLeftExits)) {
+                    possibleExits.push_back(6);
+                }
+
+                if (checkExit(exitOnBorderAbove, bottomRightExits)) {
+                    possibleExits.push_back(7);
+                }
+
+                if (checkExit(exitOnBorderRight, bottomRightExits)) {
+                    possibleExits.push_back(8);
+                }
+
+                if (checkExit(exitOnBorderAbove, bottomRightExits) || checkExit(exitOnBorderRight, bottomRightExits)) {
+                    possibleExits.push_back(9);
+                }
+
+                if (checkExit(exitOnBorderAbove, bottomLeftExits) || checkExit(exitOnBorderRight, topRightExits)) {
+                    possibleExits.push_back(10);
+                }
+
+                if (possibleExits.empty()) {
+                    SDL_LogError(APP_LOG_CATEGORY_GENERIC, "Empty posible exits");
+                    return;
+                }
+
+                unsigned int number = generator();
+                int randomExit = possibleExits[number % possibleExits.size()];
+
+                SDL_Log("Doing border %i, %i exit; %i", x, y, randomExit);
+
+                setExitOn(x, y, randomExit);
+            }
+        }
+    }
+
+    //then do inside
+    for (int x = 1; x < 2; x++) {
+        for (int y = 1; y < 2; y++) {
+            int exitOnBorderAbove{};
+            int exitOnBorderRight{};
+            exitOnBorderAbove = getExitOn(x, y - 1);
+            if (exitOnBorderAbove == 0) {
+                SDL_LogError(APP_LOG_CATEGORY_GENERIC, "Emergency 4 at %i,%i", x, y);
+                return;
+            }
+
+            exitOnBorderRight = getExitOn(x + 1, y);
+            if (exitOnBorderRight == 0) {
+                SDL_LogError(APP_LOG_CATEGORY_GENERIC, "Emergency 5 at %i,%i", x, y);
+                return;
+            }
+
+            std::vector<int> possibleExits;
+
+            //since order goes -> and down but no symbol for that, just check top left verticies
+            /*if (checkExit(exitOnBorderAbove, bottomLeftExits) || checkExit(exitOnBorderRight, topRightExits)) {
+                //possibleExits.push_back(1);
+            }
+
+            if (checkExit(exitOnBorderAbove, bottomRightExits)) {
+                //possibleExits.push_back(2);
+            }
+
+            if (checkExit(exitOnBorderRight, bottomRightExits)) {
+                //possibleExits.push_back(3);
+            }
+
+            if (true) {
+                //possibleExits.push_back(4);
+            }
+            */
+
+            if (checkExit(exitOnBorderAbove, bottomLeftExits) || checkExit(exitOnBorderRight, topRightExits)) {
+                possibleExits.push_back(5);
+            }
+
+            if (checkExit(exitOnBorderRight, topRightExits) || checkExit(exitOnBorderRight, bottomRightExits) || checkExit(exitOnBorderAbove, bottomLeftExits)) {
+                possibleExits.push_back(6);
+            }
+
+            if (checkExit(exitOnBorderAbove, bottomRightExits)) {
+                possibleExits.push_back(7);
+            }
+
+            if (checkExit(exitOnBorderRight, bottomRightExits)) {
+                possibleExits.push_back(8);
+            }
+
+            if (checkExit(exitOnBorderAbove, bottomRightExits) || checkExit(exitOnBorderRight, bottomRightExits)) {
+                possibleExits.push_back(9);
+            }
+
+            if (checkExit(exitOnBorderAbove, bottomLeftExits) || checkExit(exitOnBorderRight, topRightExits)) {
+                possibleExits.push_back(10);
+            }
+
+            if (possibleExits.empty()) {
+                SDL_LogError(APP_LOG_CATEGORY_GENERIC, "Empty posible exits");
+                return;
+            }
+
+            unsigned int number = generator();
+            int randomExit = possibleExits[number % possibleExits.size()];
+
+            SDL_Log("Doing inside %i, %i exit; %i", x, y, randomExit);
+
+            setExitOn(x, y, randomExit);
+        }
+    }
+
+    //finally spawn. Atp everything should have a value
+    for (int x = 0; x < 3; x++) {
+        for (int y = 0; y < 3; y++) {
+            auto chunksTrenchExitNumber = chunksTrenchExitNumbers[x][y];
+            SDL_Log("Spawning trenches inside %i, %i have numbers %i,%i,%i,%i", x, y, chunksTrenchExitNumber[0], chunksTrenchExitNumber[1], chunksTrenchExitNumber[2], chunksTrenchExitNumber[3]);
+            unsigned int number = generator();
+            int randomExit = getExitOn(x, y);
+            if (randomExit == 0) {
+                SDL_LogError(APP_LOG_CATEGORY_GENERIC, "Emergency 4");
+                return;
+            }
+
+            SDL_Log("Chunk trench random number %u", number);
+
+            //holy shit if not for auto type should be bool (*trenchMap)[16]
+            auto trenchMap = ConstructTrenchInChunk(randomExit, number);
+
+            Int3 chunkLookup{(x - 1) * ObjectsManager::chunkSizeXYZ, 0, (y - 1) * ObjectsManager::chunkSizeXYZ};
+            Chunk<ObjectsManager::chunkSizeXYZ> *chunk = ObjectsManager::findChunk(chunkLookup);
+
+            //All happens once during construction (presumebly) so it is not end of the world if its badly optimized
+            if (chunk != nullptr) {
+                for (int blockX = 0; blockX < ObjectsManager::chunkSizeXYZ; blockX++) {
+                    for (int blockZ = 0; blockZ < ObjectsManager::chunkSizeXYZ; blockZ++) {
+                        if (trenchMap[blockX][blockZ] == 1) {
+                            int highestYAtXZ = -1;
+                            for (int blockY = 0; blockY < ObjectsManager::chunkSizeXYZ; blockY++) {
+                                if (chunk->returnObjectBasedOnPosition(ConvertFromTo<int, float>(Vector(blockX, blockY, blockZ))) != nullptr) {
+                                    highestYAtXZ = blockY;
+                                } else {
+                                    break;
+                                }
+                            }
+
+                            if (highestYAtXZ == -1) {
+                                //no object in chunk there?
+                                SDL_LogError(APP_LOG_CATEGORY_GENERIC, "Emergency 5");
+                                continue;
+                            }
+
+                            //blocks are made on stack so no delete
+                            chunk->tryRemove(Vector(blockX, highestYAtXZ, blockZ));
+                            chunk->tryRemove(Vector(blockX, highestYAtXZ - 1, blockZ));
+                        }
+                    }
+                }
+            }
+            delete[] trenchMap;
+        }
+    }
+}
+
+bool App::UploadDirtTexturesToGPU() {
     if (this->textureManager == nullptr) {
         SDL_LogError(APP_LOG_CATEGORY_GENERIC, "No texture manager.");
         return false;
@@ -1382,7 +1627,7 @@ SDL_AppResult App::OnUpdate() {
     if (this->skyStarsParticleSystem) {
         this->skyStarsParticleSystem->TickParticleSystem(deltaTimeMS);
         if (!this->skyStarsParticleSystem->toBeDestroyed) {
-            this->skyStarsParticleSystem->worldOffset = Vector(sceneCamera->Position.x, 0, sceneCamera->Position.z);
+            this->skyStarsParticleSystem->worldOffset = Vector<float>(sceneCamera->Position.x, 0, sceneCamera->Position.z);
             this->skyStarsParticleSystem->UpdateParticleSystem();
         } else {
             this->skyStarsParticleSystem.reset();
@@ -1410,7 +1655,7 @@ SDL_AppResult App::OnUpdate() {
     auto hit = RaycastRay(sceneCamera->Position, GetGravityVector().Normalized(), kCameraHeightAboveGround);
     if (hit.hit) {
         sceneCamera->ResetVelocityAlongWorldAxis(GetGravityVector().Normalized());
-        sceneCamera->Position.y = hit.blockPosition.y + kBlockHalfExtent + kCameraHeightAboveGround;
+        sceneCamera->Position.y = hit.hitPosition.y + kBlockHalfExtent + kCameraHeightAboveGround;
     } else {
         sceneCamera->AddForceThisTick((GetGravityVector() * ((float) deltaTimeMS / 1000.f * kGravityMultiplier)));
     }
@@ -1424,10 +1669,10 @@ SDL_AppResult App::OnUpdate() {
     return CONTINUE;
 }
 
-void App::ConstructChunkLineAtPosition(Vector atPos, bool flat) const {
-    std::vector<Chunk<ChunkManager::chunkSizeXYZ> > yChunks;
-    for (int x = 0; x < ChunkManager::chunkSizeXYZ; x += 1) {
-        for (int z = 0; z < ChunkManager::chunkSizeXYZ; z += 1) {
+void App::ConstructChunkLineAtPosition(Vector<int> atPos, bool flat) const {
+    std::vector<Chunk<ObjectsManager::chunkSizeXYZ> > yChunks;
+    for (int x = 0; x < ObjectsManager::chunkSizeXYZ; x += 1) {
+        for (int z = 0; z < ObjectsManager::chunkSizeXYZ; z += 1) {
             const float worldX = atPos.x + static_cast<float>(x);
             const float worldZ = atPos.z + static_cast<float>(z);
 
@@ -1442,32 +1687,32 @@ void App::ConstructChunkLineAtPosition(Vector atPos, bool flat) const {
             int firstChunkBlocks = distToGroundZero % 16;
             int numChunksOnY = static_cast<int>(ceil(distToGroundZero / 16.00)); //ceil rounds up
 
-            Chunk<ChunkManager::chunkSizeXYZ> *currentlyWorkingChunk = nullptr; //TODO: replace w index
+            Chunk<ObjectsManager::chunkSizeXYZ> *currentlyWorkingChunk = nullptr; //TODO: replace w index
 
             //Chunk at index 0 is the "highest chunk"
             for (int chunkI = 0; chunkI < numChunksOnY; chunkI += 1) {
                 for (int chunkY = (chunkI == 0 ? firstChunkBlocks : 16) - 1; chunkY >= 0; chunkY--) {
-                    auto value = SimplexNoise::noise(worldX, -chunkI * ChunkManager::chunkSizeXYZ + chunkY, worldZ);
+                    auto value = SimplexNoise::noise(worldX, -chunkI * ObjectsManager::chunkSizeXYZ + chunkY, worldZ);
                     value = (value + 1) / 2; //[0,1]
 
                     //use density falloff function so blocks higher up have less chance of being populated
-                    value /= generationDensityFalloff(-chunkI * ChunkManager::chunkSizeXYZ + chunkY);
+                    value /= generationDensityFalloff(-(chunkI * ObjectsManager::chunkSizeXYZ) + chunkY);
 
                     //clamp value to be in range [0,1]
                     value = std::clamp(value, 0.0f, 1.0f);
 
                     if (value < worldGenerationDensity) {
-                        Vector currentPlacePos = Vector(atPos.x, atPos.y - (chunkI * ChunkManager::chunkSizeXYZ), atPos.z);
+                        Vector currentPlacePos = Vector(atPos.x, atPos.y - (chunkI * ObjectsManager::chunkSizeXYZ), atPos.z);
                         for (const auto &chunk: yChunks) {
                             if (chunk.PositionInBounds(currentPlacePos)) {
-                                currentlyWorkingChunk = const_cast<Chunk<ChunkManager::chunkSizeXYZ> *>(&chunk);
-                                SLog2("Found chunk at %f,%f,%f", currentPlacePos.x, currentPlacePos.y, currentPlacePos.z);
+                                currentlyWorkingChunk = const_cast<Chunk<ObjectsManager::chunkSizeXYZ> *>(&chunk);
+                                //SLog2("Found chunk at %f,%f,%f", currentPlacePos.x, currentPlacePos.y, currentPlacePos.z);
                                 break;
                             }
                         }
 
                         if (currentlyWorkingChunk == nullptr) {
-                            Chunk<ChunkManager::chunkSizeXYZ> newChunk(Vector(atPos.x, atPos.y - (chunkI * ChunkManager::chunkSizeXYZ), atPos.z));
+                            Chunk<ObjectsManager::chunkSizeXYZ> newChunk(Vector<int>(atPos.x, atPos.y - (chunkI * ObjectsManager::chunkSizeXYZ), atPos.z));
                             yChunks.push_back(std::move(newChunk));
                             currentlyWorkingChunk = &yChunks.back();
 
@@ -1479,7 +1724,7 @@ void App::ConstructChunkLineAtPosition(Vector atPos, bool flat) const {
                             return;
                         }
 
-                        currentlyWorkingChunk->tryInsert(Vector(x, chunkY, z), {cubeMesh.get(), Vector(x, -chunkI * ChunkManager::chunkSizeXYZ + chunkY, z)});
+                        currentlyWorkingChunk->tryInsert(Vector(x, chunkY, z), {cubeMesh.get(), Vector<float>(x, -chunkI * ObjectsManager::chunkSizeXYZ + chunkY, z)});
                     }
                 }
             }
@@ -1487,27 +1732,236 @@ void App::ConstructChunkLineAtPosition(Vector atPos, bool flat) const {
     }
 
     for (const auto &chunk: yChunks) {
-        chunkManager->worldChunks.push_back(chunk);
-        chunkManager->chunkMap.insert({chunk.atPosition.toInt3(), chunkManager->worldChunks.size() - 1});
+        ObjectsManager::worldChunks.push_back(chunk);
+        ObjectsManager::chunkMap.insert({toInt3(chunk.atPosition), ObjectsManager::worldChunks.size() - 1});
     }
 }
 
-RaycastHit App::CheckIsPointInsideAny(Vector point) const {
-    const Vector worldBlockPosition = BlockPositionFromPoint(point);
-    const Int3 chunkLookup = ChunkManager::chunkLookupFromBlockPosition(worldBlockPosition);
+auto App::ConstructTrenchInChunk(int firstPlace, unsigned int randomNumber) -> bool(*)[16] {
+    auto atPos = [](unsigned int number, int pos) {
+        return (int) pow(10, pos) % 10;
+    };
 
-    auto iterator = chunkManager->chunkMap.find(chunkLookup); //std::make_pair(chunkX, chunkZ));
-    if (iterator != chunkManager->chunkMap.end()) {
-        const auto &chunk = chunkManager->worldChunks[iterator->second];
-        const Vector blockPosition = worldBlockPosition - chunk.atPosition;
+    constexpr int maxIdx = ObjectsManager::chunkSizeXYZ - 1;
+    auto trenchChunkMap = new bool [maxIdx + 1][maxIdx + 1]();
 
-        // const auto block = chunk.blocks.find(blockPosition);
-        const auto blockAt = chunk.tryGet(blockPosition);
-        if (blockAt != nullptr && blockAt->has_value()) {
+    int exit = firstPlace - 1;
+
+    switch (exit) {
+        case 0: {
+            trenchChunkMap[0][0] = true;
+            break;
+        }
+        case 1: {
+            trenchChunkMap[maxIdx][0] = true;
+            break;
+        }
+        case 2: {
+            trenchChunkMap[0][maxIdx] = true;
+            break;
+        }
+        case 3: {
+            trenchChunkMap[maxIdx][maxIdx] = true;
+            break;
+        }
+
+        case 4: {
+            trenchChunkMap[0][0] = true;
+            trenchChunkMap[maxIdx][0] = true;
+            break;
+        }
+
+        case 5: {
+            trenchChunkMap[0][0] = true;
+            trenchChunkMap[0][maxIdx] = true;
+            break;
+        }
+
+        case 6: {
+            trenchChunkMap[maxIdx][0] = true;
+            trenchChunkMap[maxIdx][maxIdx] = true;
+            break;
+        }
+
+        case 7: {
+            trenchChunkMap[0][maxIdx] = true;
+            trenchChunkMap[maxIdx][maxIdx] = true;
+            break;
+        }
+
+        case 8: {
+            trenchChunkMap[0][maxIdx] = true;
+            trenchChunkMap[maxIdx][0] = true;
+            break;
+        }
+
+        case 9: {
+            trenchChunkMap[0][0] = true;
+            trenchChunkMap[maxIdx][maxIdx] = true;
+            break;
+        }
+
+        default: break; //shouldn t trigger
+    }
+
+    //trench always has 2 exits/entrances
+    int trenchExit1X = -1, trenchExit1Y = -1;
+    int trenchExit2X = -1, trenchExit2Y = -1;
+    switch (exit) {
+        case 0: {
+            trenchExit1X = trenchExit1Y = 0;
+            break;
+        }
+        case 1: {
+            trenchExit1X = maxIdx;
+            trenchExit1Y = 0;
+            break;
+        }
+        case 2: {
+            trenchExit1X = 0;
+            trenchExit1Y = maxIdx;
+            break;
+        }
+        case 3: {
+            trenchExit1X = maxIdx;
+            trenchExit1Y = maxIdx;
+            break;
+        }
+
+        case 4: {
+            trenchExit1X = 0;
+            trenchExit1Y = 0;
+
+            trenchExit2X = maxIdx;
+            trenchExit2Y = 0;
+            break;
+        }
+
+        case 5: {
+            trenchExit1X = 0;
+            trenchExit1Y = 0;
+
+            trenchExit2X = 0;
+            trenchExit2Y = maxIdx;
+            break;
+        }
+
+        case 6: {
+            trenchExit1X = maxIdx;
+            trenchExit1Y = 0;
+
+            trenchExit2X = maxIdx;
+            trenchExit2Y = maxIdx;
+            break;
+        }
+
+        case 7: {
+            trenchExit1X = 0;
+            trenchExit1Y = maxIdx;
+
+            trenchExit2X = maxIdx;
+            trenchExit2Y = maxIdx;
+            break;
+        }
+
+        case 8: {
+            trenchExit1X = 0;
+            trenchExit1Y = maxIdx;
+
+            trenchExit2X = maxIdx;
+            trenchExit2Y = 0;
+            break;
+        }
+
+        case 9: {
+            trenchExit1X = 0;
+            trenchExit1Y = 0;
+
+            trenchExit2X = maxIdx;
+            trenchExit2Y = maxIdx;
+            break;
+        }
+
+        default: break; //shouldn t trigger
+    }
+
+    //determine shape; 9 - most straight, 0 - most wiggly
+    auto secondPlace = atPos(randomNumber, 1);
+    double trenchStraightness = static_cast<double>(secondPlace) / 9; //[0,1]
+
+    //determine structure of trench - should it end exactly at opposite side (0) or end halfway through (9)
+    auto thirdPlace = atPos(randomNumber, 2);
+    double trenchConnectiveness = static_cast<double>(thirdPlace) / 9;
+
+
+    trenchChunkMap[trenchExit1X][trenchExit1Y] = true;
+    if (trenchExit2X >= 0 && trenchExit2X < ObjectsManager::chunkSizeXYZ && trenchExit2Y >= 0 && trenchExit2Y < ObjectsManager::chunkSizeXYZ) {
+        trenchChunkMap[trenchExit2X][trenchExit2Y] = true;
+
+        //find connection vector
+        double toExit2X = (trenchExit2X - trenchExit1X) * trenchConnectiveness;
+        double toExit2Y = (trenchExit2Y - trenchExit1Y) * trenchConnectiveness;
+
+        //maxIdx*2 is minimum steps
+        int numSteps = maxIdx * 2; //std::ceil(std::sqrt((toExit2X * toExit2X) + (toExit2Y * toExit2Y)));
+        numSteps = std::ceil(static_cast<float>(numSteps) * (1 + trenchStraightness));
+
+        int x = trenchExit1X;
+        int y = trenchExit1Y;
+
+        SDL_Log("Trench with number %i has %i steps starting on %i,%i", randomNumber, numSteps, x, y);
+
+        for (int i = 0; i < numSteps; i += 1) {
+            int xDiff = trenchExit2X - x;
+            int yDiff = trenchExit2Y - y;
+
+            int difference = xDiff > yDiff ? (xDiff - yDiff) : 1 - (xDiff - yDiff);
+            int xLikeliness = difference / static_cast<float>(numSteps - i);
+            int r = rand() % 100;
+            r *= (xLikeliness + 1) / 2;
+
+            if (r < 50) {
+                x += 1;
+            } else {
+                y += 1;
+            }
+
+            if (std::abs(xDiff) >= std::abs(yDiff)) {
+                if (xDiff != 0) x += (xDiff > 0 ? 1 : -1);
+                else if (yDiff != 0) y += (yDiff > 0 ? 1 : -1);
+            } else {
+                if (yDiff != 0) y += (yDiff > 0 ? 1 : -1);
+                else if (xDiff != 0) x += (xDiff > 0 ? 1 : -1);
+            }
+
+            if (x == trenchExit2X && y == trenchExit2Y) {
+                break;
+            }
+
+            if (x >= 0 && x < ObjectsManager::chunkSizeXYZ && y >= 0 && y < ObjectsManager::chunkSizeXYZ) {
+                trenchChunkMap[x][y] = true;
+            }
+        }
+    }
+
+    return trenchChunkMap;
+}
+
+RaycastHit App::CheckIsPointInsideAny(Vector<float> point) {
+    const Vector<int> worldBlockPosition = ConvertFromTo<float, int>(BlockPositionFromPoint(point));
+    const Int3 chunkLookup = ObjectsManager::chunkLookupFromBlockPosition(worldBlockPosition);
+
+    auto iterator = ObjectsManager::chunkMap.find(chunkLookup); //std::make_pair(chunkX, chunkZ));
+    if (iterator != ObjectsManager::chunkMap.end()) {
+        auto &chunk = ObjectsManager::worldChunks[iterator->second];
+        const Vector<int> blockPosition = worldBlockPosition - chunk.atPosition;
+
+        const auto blockAt = chunk.tryGet<int>(blockPosition);
+        if (blockAt != nullptr) {
             return RaycastHit{
                 .hit = true,
-                .blockType = blockAt->value().blockType,
-                .blockPosition = blockAt->value().Position + chunk.atPosition
+                .blockType = blockAt->blockType,
+                .hitPosition = blockAt->Position + ConvertFromTo<int, float>(chunk.atPosition)
             };
         }
     }
@@ -1516,23 +1970,23 @@ RaycastHit App::CheckIsPointInsideAny(Vector point) const {
 }
 
 ///3D implementation of DDA alg. from this source: https://aaaa.sh/creatures/dda-algorithm-interactive/
-RaycastHit App::RaycastRay(Vector pos, Vector normDir, float maxDistance) const {
+RaycastHit App::RaycastRay(Vector<float> pos, Vector<float> normDir, float maxDistance) {
     normDir = normDir.Normalized();
     if (normDir.Magnitude() == 0.f || maxDistance < 0.f) {
         return RaycastHit_NULL;
     }
 
-    Vector signVector = Vector(signOf(normDir.x), signOf(normDir.y), signOf(normDir.z));
-    Vector mapCheck = BlockPositionFromPoint(pos);
+    Vector<int> signVector = Vector<int>(signOf(normDir.x), signOf(normDir.y), signOf(normDir.z));
+    Vector<float> mapCheck = BlockPositionFromPoint(pos);
     const float infinity = std::numeric_limits<float>::infinity();
 
-    Vector rayUnitStepSize(
+    Vector<float> rayUnitStepSize(
         normDir.x == 0.f ? infinity : std::fabs(1.f / normDir.x),
         normDir.y == 0.f ? infinity : std::fabs(1.f / normDir.y),
         normDir.z == 0.f ? infinity : std::fabs(1.f / normDir.z)
     );
 
-    Vector rayLength(
+    Vector<float> rayLength(
         normDir.x > 0.f ? (mapCheck.x + kBlockHalfExtent - pos.x) * rayUnitStepSize.x : (pos.x - (mapCheck.x - kBlockHalfExtent)) * rayUnitStepSize.x,
         normDir.y > 0.f ? (mapCheck.y + kBlockHalfExtent - pos.y) * rayUnitStepSize.y : (pos.y - (mapCheck.y - kBlockHalfExtent)) * rayUnitStepSize.y,
         normDir.z > 0.f ? (mapCheck.z + kBlockHalfExtent - pos.z) * rayUnitStepSize.z : (pos.z - (mapCheck.z - kBlockHalfExtent)) * rayUnitStepSize.z
@@ -1594,15 +2048,22 @@ size_t split(const std::string &txt, std::vector<std::string> &strs, char ch) {
     if (initialPos < txt.size()) {
         strs.push_back(txt.substr(initialPos));
     } else if (initialPos == txt.size() && !strs.empty()) {
-        strs.push_back("");
+        strs.emplace_back("");
     }
 
     return strs.size();
 }
 
-Object *App::loadObjectFromBlenderFIle(const std::string &path) const {
-    std::string fullPath = std::string(basePath) + path + ".obj";
+void App::loadObjectsFromBlenderFIle(const std::string *paths, const size_t &numPaths) {
+    for (size_t i = 0; i < numPaths; i += 1) {
+        SLog2("Loading objects from %s", paths[i].c_str());
+        auto newObject = loadObjectsFromBlenderFIle(*(paths + i));
+        this->loadedObjects.push_back(newObject);
+    }
+}
 
+Object *App::loadObjectsFromBlenderFIle(const std::string &path) const {
+    std::string fullPath = std::string(basePath) + path + ".obj";
     SDL_IOStream *objectStream = SDL_IOFromFile(fullPath.c_str(), "rb");
     if (objectStream == nullptr) {
         SDL_LogError(APP_LOG_CATEGORY_GENERIC, "Failed to open file %s: %s", fullPath.c_str(), SDL_GetError());
@@ -1611,17 +2072,23 @@ Object *App::loadObjectFromBlenderFIle(const std::string &path) const {
 
     size_t numBytes = 0;
     auto data = SDL_LoadFile_IO(objectStream, &numBytes, true);
-    auto textData = static_cast<char *>(data);
+    auto textData = std::string{static_cast<char *>(data)};
 
-    enum ObjTextFileStage {
-        PreObject = 0,
-        ObjectInit = 1,
-        ObjectVerticies = 2,
-        ObjectVerticieNormals = 3,
-        ObjectVerticiesTangents = 4,
-        ObjectMaterial = 5,
-        ObjectFaces = 6
-    };
+    std::regex delim(R"(\bo\b)", std::regex_constants::icase);
+
+    std::smatch m;
+    std::vector<std::string> sections;
+
+    if (std::regex_search(textData, m, delim)) {
+        // m.suffix() = everything AFTER the first 'o'
+        std::string tail = m.suffix().str();
+
+        // Split the tail on the same delimiter
+        std::sregex_token_iterator it(tail.begin(), tail.end(), delim, -1);
+        std::sregex_token_iterator end;
+        for (; it != end; ++it)
+            sections.push_back(it->str());
+    }
 
     ObjTextFileStage stage = PreObject;
     //stage = static_cast<ObjTextFileStage>(static_cast<int>(stage) + 1);
@@ -1705,20 +2172,20 @@ Object *App::loadObjectFromBlenderFIle(const std::string &path) const {
                         }
                         a += '\n';
 
-                        SDL_Log("%s with size %i", a.c_str(), numVerticies);
+                        //SDL_Log("%s with size %i", a.c_str(), numVerticies);
                         for (size_t vert = 0; vert < numVerticies; vert += 1) {
                             const std::string &vertIndexes = splitLine[vert + 1];
                             std::vector<std::string> splitVertIndexes;
                             split(vertIndexes, splitVertIndexes, '/');
 
                             int triangleVertIndex = std::stoi(splitVertIndexes[0]) - 1;
-                            SDL_Log("Triangle vert index: %d from %s", triangleVertIndex, vertIndexes.c_str());
+                            //SDL_Log("Triangle vert index: %d from %s", triangleVertIndex, vertIndexes.c_str());
 
                             triangleFloats[triangleIndex++] = triangleVertIndex;
 
                             if (triangleIndex >= 3) {
-                                objectTriangles.emplace_back(Int3(triangleFloats[0], triangleFloats[1], triangleFloats[2]));
-                                SDL_Log("Emplacing %i,%i,%i cuz of %i", triangleFloats[0], triangleFloats[1], triangleFloats[2], triangleIndex);
+                                objectTriangles.emplace_back(triangleFloats[0], triangleFloats[1], triangleFloats[2]);
+                                //SDL_Log("Emplacing %i,%i,%i cuz of %i", triangleFloats[0], triangleFloats[1], triangleFloats[2], triangleIndex);
                                 triangleIndex = 0;
                             }
                         }
@@ -1732,6 +2199,7 @@ Object *App::loadObjectFromBlenderFIle(const std::string &path) const {
         currentLine.push_back(c);
     }
 
+    //free data
     SDL_free(data);
 
     auto *obj = new Object();
@@ -1746,9 +2214,9 @@ Object *App::loadObjectFromBlenderFIle(const std::string &path) const {
     mesh->numVerticies = numVerticies;
     mesh->numTriangles = numTriangles;
 
-    auto *vPositions = new Vector[numVerticies];
+    auto *vPositions = new Vector<float>[numVerticies];
 
-    for (size_t index = 0; index <= verticiesPositions.size(); index += 3) {
+    for (size_t index = 0; index < verticiesPositions.size(); index += 3) {
         Vector verticiePosition = Vector(verticiesPositions[index], verticiesPositions[index + 1], verticiesPositions[index + 2]);
         vPositions[index / 3] = verticiePosition;
     }
@@ -1757,11 +2225,12 @@ Object *App::loadObjectFromBlenderFIle(const std::string &path) const {
     mesh->triangles = triangles;
 
     obj->mesh = mesh;
-    obj->Position = Vector(2, 8, 2);
     return obj;
 }
 
 SDL_AppResult App::OnRender() {
+    SLog2("Starting the frame render %llums...", SDL_GetTicks());
+
     SDL_GPUCommandBuffer *commandBuffer = SDL_AcquireGPUCommandBuffer(m_gpuDevice.get());
     if (commandBuffer == nullptr) {
         SDL_LogError(APP_LOG_CATEGORY_GENERIC, "Failed to acquire command buffer: %s", SDL_GetError());
@@ -1779,14 +2248,14 @@ SDL_AppResult App::OnRender() {
     std::optional<FrameProfiler::StageScope> stageScope;
     stageScope.emplace(frameProfiler, FrameProfiler::Stage::Build);
 
+    SLog2("Uploading chunk meshes %llums...", SDL_GetTicks());
     std::vector<ChunkMeshStore::MeshUpdate> meshUpdates;
     Uint64 bytesToUpload = 0;
-    for (auto &chunk: chunkManager->worldChunks) {
+    for (auto &chunk: ObjectsManager::worldChunks) {
         if (!chunk.meshDirty) continue;
-
-        std::vector<Vertex3D> vertices = buildChunkMesh(chunk, *chunkManager);
+        std::vector<Vertex3D> vertices = buildChunkMesh(chunk);
         bytesToUpload += vertices.size() * sizeof(Vertex3D);
-        meshUpdates.push_back({chunk.atPosition.toInt3(), std::move(vertices)});
+        meshUpdates.push_back({toInt3(chunk.atPosition), std::move(vertices)});
         chunk.meshDirty = false;
     }
     frameProfiler.AddCount(FrameProfiler::Counter::ChunksRemeshed, meshUpdates.size());
@@ -1800,6 +2269,7 @@ SDL_AppResult App::OnRender() {
         frameProfiler.AddCount(FrameProfiler::Counter::BytesUploaded, bytesToUpload);
     }
 
+    SLog2("Uploading all generic particle systems %llums...", SDL_GetTicks());
     if (!particleSystems.empty()) {
         SDL_GPUCopyPass *copyPass = SDL_BeginGPUCopyPass(commandBuffer);
         for (auto &ParticleSystem: particleSystems) {
@@ -1811,12 +2281,13 @@ SDL_AppResult App::OnRender() {
             ParticleSystem->Upload();
 
             const SDL_GPUTransferBufferLocation source = {ParticleSystem->transferBuffer, static_cast<Uint32>(0)};
-            const SDL_GPUBufferRegion destination = {ParticleSystem->buffer, 0, std::bit_ceil(static_cast<Uint32>(sizeof(Vertex3D) * ParticleSystem->lastFrameParticleVerticies.size()))};
+            const SDL_GPUBufferRegion destination = {ParticleSystem->buffer, 0, std::bit_ceil(static_cast<Uint32>(sizeof(Vertex3D) * ParticleSystem->numVerticies()))};
             SDL_UploadToGPUBuffer(copyPass, &source, &destination, true);
         }
         SDL_EndGPUCopyPass(copyPass);
     }
 
+    SLog2("Uploading sky stars particle systems %llums...", SDL_GetTicks());
     if (this->skyStarsParticleSystem && skyStarsParticleSystem->nParticles > 0) {
         SDL_GPUCopyPass *copyPass = SDL_BeginGPUCopyPass(commandBuffer);
 
@@ -1826,6 +2297,18 @@ SDL_AppResult App::OnRender() {
         const SDL_GPUBufferRegion destination = {skyStarsParticleSystem->buffer, 0, static_cast<Uint32>(std::bit_ceil(sizeof(Vertex3D) * skyStarsParticleSystem->numVerticies()))};
 
         SDL_UploadToGPUBuffer(copyPass, &source, &destination, false);
+
+        SDL_EndGPUCopyPass(copyPass);
+    }
+
+    SLog2("Uploading enviroment manager dome %llums...", SDL_GetTicks());
+    if (this->environmentManager) {
+        SDL_GPUCopyPass *copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+
+        this->environmentManager->Upload();
+        const SDL_GPUTransferBufferLocation source = {this->environmentManager->transferBuffer, static_cast<Uint32>(0)};
+        const SDL_GPUBufferRegion destination = {this->environmentManager->buffer, 0, std::bit_ceil(static_cast<Uint32>(sizeof(Vertex3D) * this->environmentManager->skyMeshVerticesCount))};
+        SDL_UploadToGPUBuffer(copyPass, &source, &destination, true);
 
         SDL_EndGPUCopyPass(copyPass);
     }
@@ -1851,9 +2334,8 @@ SDL_AppResult App::OnRender() {
     //Set up the colour target info for the render pass
     SDL_GPUColorTargetInfo colorTargetInfo = {};
     colorTargetInfo.texture = swapchainTexture;
-    float x = 0.025f;
-    float y = x * 1.25f;
-    colorTargetInfo.clear_color = (SDL_FColor){x, x, y, 1.0f}; //{0.1f, 0.1f, 0.2f, 1.0f}; //dark blue-grey
+    colorTargetInfo.clear_color = SDL_FColor{}; //to be replaced with sky mesh
+
     colorTargetInfo.load_op = SDL_GPU_LOADOP_CLEAR;
     colorTargetInfo.store_op = SDL_GPU_STOREOP_STORE;
 
@@ -1865,6 +2347,7 @@ SDL_AppResult App::OnRender() {
     depthTarget.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
     depthTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
 
+    SLog2("Creating render pass %llums...", SDL_GetTicks());
     //Begin render pass
     SDL_GPURenderPass *renderPass = SDL_BeginGPURenderPass(commandBuffer, &colorTargetInfo, 1, &depthTarget);
     if (renderPass == nullptr) {
@@ -1882,6 +2365,7 @@ SDL_AppResult App::OnRender() {
     };
     SDL_BindGPUFragmentSamplers(renderPass, 0, bindings, 2);
 
+    SLog2("Pushing sky stars particle system %llums...", SDL_GetTicks());
     Uint64 verticesDrawn = 0;
     Uint64 chunksDrawn = 0;
     Uint64 particleVerticesDrawn = 0;
@@ -1903,6 +2387,7 @@ SDL_AppResult App::OnRender() {
         particleVerticesDrawn += skyStarsParticleSystem->numVerticies();
     }
 
+    SLog2("Pushing stored chunk meshes %llums...", SDL_GetTicks());
     for (const auto &[chunkLookup, mesh]: chunkMeshStore->Meshes()) {
         if (mesh.vertexCount == 0 || !IsChunkInFrustum(*sceneCamera, chunkLookup)) continue;
 
@@ -1919,6 +2404,7 @@ SDL_AppResult App::OnRender() {
         chunksDrawn += 1;
     }
 
+    SLog2("Pushing all generic particle systems %llums...", SDL_GetTicks());
     for (const auto &ParticleSystem: particleSystems) {
         if (ParticleSystem->nParticles == 0) continue;
 

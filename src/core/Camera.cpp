@@ -8,11 +8,11 @@ bool Camera::GetMoveState(MoveStates state) {
     return currentMoveStates[state];
 }
 
-void Camera::AddForceThisTick(Vector dirNorm, float mag) {
+void Camera::AddForceThisTick(Vector<float> dirNorm, float mag) {
     this->AddForceThisTick(dirNorm * mag);
 }
 
-void Camera::AddForceThisTick(Vector dir) {
+void Camera::AddForceThisTick(Vector<float> dir) {
     if (cameraMass != 0) {
         cameraVelocity += dir / (float) cameraMass;
     }
@@ -23,15 +23,15 @@ void Camera::MoveCameraBasedOnVelocity() {
 }
 
 void Camera::UpdateCameraFrustrumCorners() {
-    auto scalePointFromCenter = [](const Vector &point, const Vector &center, const float &scale) {
+    auto scalePointFromCenter = [](const Vector<float> &point, const Vector<float> &center, const float &scale) {
         return center + ((point - center) * scale);
     };
 
     auto convertPointsToFrustrumPlane = [&](
-        const Vector &a,
-        const Vector &b,
-        const Vector &c,
-        const Vector &point) {
+        const Vector<float> &a,
+        const Vector<float> &b,
+        const Vector<float> &c,
+        const Vector<float> &point) {
         FrustrumPlane p{};
 
         auto v1 = b - a;
@@ -55,7 +55,7 @@ void Camera::UpdateCameraFrustrumCorners() {
         return p;
     };
 
-    std::array<Vector, 8> fCorners{};
+    std::array<Vector<float>, 8> fCorners{};
     std::array<FrustrumPlane, 6> fPlanes{};
 
     float halfFovY = fovY * 0.5f * DEG_2_RAD;
@@ -101,7 +101,7 @@ void Camera::UpdateCameraFrustrumCorners() {
     this->frustrumPlanes = fPlanes;
 }
 
-bool Camera::IsPointInFrustum(const Vector &point) const {
+bool Camera::IsPointInFrustum(const Vector<float> &point) const {
     //If point lies on side of planes normal vector it is inside
 
     for (int i = 0; i < 6; i++) {
@@ -118,11 +118,11 @@ void Camera::UpdateDirectionVectors() {
     float yawRad = yaw * DEG_2_RAD;
     float pitchRad = pitch * DEG_2_RAD;
 
-    forward = Vector(cos(pitchRad) * sin(yawRad), sin(pitchRad), -cos(pitchRad) * cos(yawRad)).Normalized();
+    forward = Vector<float>(cos(pitchRad) * sin(yawRad), sin(pitchRad), -cos(pitchRad) * cos(yawRad)).Normalized();
     right = forward.Cross(worldUp).Normalized();
     up = right.Cross(forward).Normalized();
 }
 
-void Camera::ResetVelocityAlongWorldAxis(Vector axis) {
-    this->cameraVelocity *= Vector(axis.x > 0 ? 0 : 1, axis.y > 0 ? 0 : 1, axis.z > 0 ? 0 : 1);
+void Camera::ResetVelocityAlongWorldAxis(Vector<float> axis) {
+    this->cameraVelocity *= Vector<float>(axis.x > 0 ? 0 : 1, axis.y > 0 ? 0 : 1, axis.z > 0 ? 0 : 1);
 }

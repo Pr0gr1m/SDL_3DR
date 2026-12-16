@@ -5,15 +5,20 @@
 #include "GlobalVariables.h"
 #include <cassert>
 
-template<size_t maxN>
+#include "ObjectsManager.h"
+
 //public inheritance, now genericparticlesystem is convertible to particlesystem
+template<size_t maxN>
 class GenericParticleSystem : public ParticleSystem<maxN> {
 public:
-    std::array<Vector, maxN> particleVelocities{};
+    std::array<Vector<float>, maxN> particleVelocities{};
     std::array<float, maxN> particleScaleMultipliers{};
-    std::array<Vector, maxN> particleUpNormals{};
+    std::array<Vector<float>, maxN> particleUpNormals{};
 
     int64_t particleLifetimeMSeconds{};
+
+    //default is cube = 6 faces - 2 triangles - 3 verticies but fr could be optimized
+    std::array<Vertex3D, maxN * 6 * 2 * 3> lastFrameParticleVerticies;
 
 private:
     int64_t maxParticleLifetimeMSeconds{};
@@ -30,7 +35,7 @@ public:
 
     CollisionType collisionType{Advanced};
 
-    std::optional<ChunkManager *> chunkManager;
+    std::optional<ObjectsManager *> objectsManager;
 
     GenericParticleSystem(SDL_GPUDevice *device, int64_t lifetime) {
         this->device = device;
@@ -51,7 +56,7 @@ public:
 
     void UpdateParticleSystem() override;
 
-    void InsertParticlesByArray(const Vector *, const Vector *, const Vector *, const float *particleScaleMultipliers, size_t) override;
+    void InsertParticlesByArray(const Vector<float> *, const Vector<float> *, const Vector<float> *, const float *particleScaleMultipliers, size_t) override;
 
     void Upload() override;
 
@@ -86,10 +91,12 @@ void GenericParticleSystem<nMax>::UpdateParticleSystem() {
         auto z = halfBoundsZ * scale;
 
         SDL_FColor particleColour = this->particleColour;
-        particleColour.a = GetParticleTransparency(this->particleLifetimeMSeconds / static_cast<float>(maxParticleLifetimeMSeconds)); //1000 is max lifetime
+        particleColour.a = GetParticleTransparency(this->particleLifetimeMSeconds / static_cast<float>(maxParticleLifetimeMSeconds));
 
         Vector particleUpNormal = this->particleUpNormals[i];
-        Vector worldForwardVector{0, 0, 1};
+        Vector worldForwardVector = {0.f, 0.f, 1.f};
+        worldForwardVector = ConvertFromTo<decltype(worldForwardVector.x), float>(worldForwardVector);
+
         Vector particleRightNormal = worldForwardVector.Cross(particleUpNormal).Normalized();
         Vector particleForwardNormal = particleRightNormal.Cross(particleUpNormal).Normalized();
 
@@ -154,7 +161,7 @@ void GenericParticleSystem<nMax>::UpdateParticleSystem() {
 }
 
 template<size_t maxN>
-void GenericParticleSystem<maxN>::InsertParticlesByArray(const Vector *particlesPositions, const Vector *particleUpNormals, const Vector *particleVelocites, const float *ParticleScaleMultipliers, size_t numParticles) {
+void GenericParticleSystem<maxN>::InsertParticlesByArray(const Vector<float> *particlesPositions, const Vector<float> *particleUpNormals, const Vector<float> *particleVelocites, const float *ParticleScaleMultipliers, size_t numParticles) {
     if (this->toBeDestroyed) return;
 
     assertMax(this->nParticles + numParticles)
@@ -208,7 +215,7 @@ void GenericParticleSystem<maxN>::TickParticleSystem(Uint64 deltaTIme) {
     particleLifetimeMSeconds -= deltaTIme;
 
     for (size_t i = 0; i < this->nParticles; i++) {
-        this->particleVelocities[i] += GetGravityVector() * 0.95f * toInt(deltaTIme) / 1000;
+        this->particleVelocities[i] += (GetGravityVector<float>() * 0.95f) * toInt(deltaTIme) / 1000;
 
         if (enableCollisions) {
             const float particleGroundPosition = (this->scale * this->particleScaleMultipliers[i] * 0.5f);
@@ -216,18 +223,18 @@ void GenericParticleSystem<maxN>::TickParticleSystem(Uint64 deltaTIme) {
             if (collisionType == Simple) {
                 if (realParticlePosition.y < 0 + particleGroundPosition) {
                     this->particlePosition[i].y = (0.0f + particleGroundPosition) - this->worldOffset.y;
-                    this->particleVelocities[i] = Vector(0, 0, 0);
+                    this->particleVelocities[i] = ConvertFromTo<int, decltype(this->particleVelocities[i].x)>(Vector(0, 0, 0));
                 }
             } else if (collisionType == Advanced) {
-                if (this->chunkManager.has_value()) {
-                    auto chunk = chunkManager.value()->findChunk(ChunkManager::chunkLookupFromBlockPosition(realParticlePosition));
+                if (this->objectsManager.has_value()) {
+                    auto chunk = ObjectsManager::findChunk(ObjectsManager::chunkLookupFromBlockPosition(realParticlePosition));
 
                     if (chunk) {
-                        const Vector particleBottomPosition = realParticlePosition - Vector(0, particleGroundPosition + 0.01f, 0);
-                        const std::optional<Object> *objectAt = chunk->tryGetWorld((particleBottomPosition));
-                        if (objectAt != nullptr && objectAt->has_value()) {
-                            this->particlePosition[i].y = particleGroundPosition + 0.5f + objectAt->value().Position.y + chunk->atPosition.y - this->worldOffset.y;
-                            this->particleVelocities[i] = Vector(0, 0, 0);
+                        const Vector particleBottomPosition = realParticlePosition - Vector<float>(0, particleGroundPosition + 0.01f, 0);
+                        const Object *objectAt = chunk->returnObjectBasedOnPosition(particleBottomPosition - ConvertFromTo<decltype(chunk->atPosition.x), float>(chunk->atPosition)); //substitute for tryGetWorld
+                        if (objectAt != nullptr) {
+                            this->particlePosition[i].y = particleGroundPosition + 0.5f + objectAt->Position.y + chunk->atPosition.y - this->worldOffset.y;
+                            this->particleVelocities[i] = ConvertFromTo<int, decltype(this->particleVelocities[i].x)>(Vector(0, 0, 0));
                         }
                     }
                 }

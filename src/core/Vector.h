@@ -3,17 +3,19 @@
 
 #include <cmath>
 
+//about int3 it is lowkey useless
 class Int3;
 
 /**
  *@class Vector
  *@brief Trivial vector class containing 3 floats
  */
+template<typename N = float> requires std::is_arithmetic_v<N>
 class Vector {
 public:
     Vector() = default;
 
-    float x = 0, y = 0, z = 0;
+    N x = 0, y = 0, z = 0;
 
     Vector(float x) : x(x), y(0), z(0) {
     }
@@ -21,33 +23,37 @@ public:
     Vector(float x, float y) : x(x), y(y), z(0) {
     }
 
-    Vector(float x, float y, float z) : x(x), y(y), z(z) {
-    }
-
-    template<typename N> requires (std::is_integral_v<N>)
     Vector(N x, N y, N z) : x(x), y(y), z(z) {
     }
 
 
-    ///Returns an Int3 containing Vector's fields as integers
-    Int3 toInt3() const;
-
-    Vector floored() const;
+    ///Returns floored version of the vector
+    [[nodiscard]] Vector floored() const;
 
     ///Returns magnitude of the vector
-    float Magnitude() const;
+    [[nodiscard]] float Magnitude() const;
 
     ///Returns new vector with the same fields divided by magnitude
-    Vector Normalized() const;
+    [[nodiscard]] Vector Normalized() const;
 
     ///Negates every field
-    Vector Negated() const;
+    [[nodiscard]] Vector Negated() const;
 
     ///Returns a cross vector from this and the parameter vector
-    Vector Cross(const Vector &) const;
+    [[nodiscard]] Vector Cross(const Vector &) const;
 
     ///Returns a dot product from this and the parameter vector
-    float Dot(const Vector &) const;
+    [[nodiscard]] float Dot(const Vector &) const;
+
+    // ///Simply converts the values, also checks if the N2 type is the same.
+    // template<typename N2> requires (std::is_arithmetic_v<N2>)
+    // [[nodiscard]] Vector<N2> Converted() const {
+    //     if constexpr (std::same_as<N, N2>) {
+    //         return this;
+    //     }
+    //
+    //     return {static_cast<N2>(x), static_cast<N2>(y), static_cast<N2>(z)};
+    // }
 
     bool operator==(const Vector &vector) const {
         return x == vector.x && y == vector.y && z == vector.z;
@@ -68,14 +74,13 @@ public:
         return Vector(x * a, y * a, z * a);
     }
 
-    template<typename N> requires (std::is_integral_v<N>)
-    Vector operator*(N a) const {
+    template<typename N2> requires (std::is_integral_v<N2>)
+    Vector operator*(N2 a) const {
         return Vector(x * a, y * a, z * a);
     }
 
-    //Is arithmeitc works on double while is integral doesnt
-    template<typename T> requires (std::is_arithmetic_v<T>)
-    Vector operator*(T a) {
+    template<typename N2> requires (std::is_arithmetic_v<N2>)
+    Vector operator*(N2 a) {
         return Vector(x * a, y * a, z * a);
     }
 
@@ -83,7 +88,8 @@ public:
         return Vector(x * a.x, y * a.y, z * a.z);
     }
 
-    Vector operator/(float a) const {
+    template<typename N2> requires (std::is_arithmetic_v<N2>)
+    Vector operator/(N2 a) const {
         if (a == 0) {
             return Vector(0, 0, 0);
         }
@@ -117,11 +123,21 @@ public:
     }
 };
 
-inline float Vector::Magnitude() const {
+///Maybe it is better to use smth like, but idk
+typedef Vector<float> VectorF;
+
+template<typename N> requires std::is_arithmetic_v<N>
+Vector<N> Vector<N>::floored() const {
+    return Vector(std::floor(x), std::floor(y), std::floor(z));
+}
+
+template<typename N> requires std::is_arithmetic_v<N>
+float Vector<N>::Magnitude() const {
     return std::sqrt(x * x + y * y + z * z);
 }
 
-inline Vector Vector::Normalized() const {
+template<typename N> requires std::is_arithmetic_v<N>
+inline Vector<N> Vector<N>::Normalized() const {
     const float magnitude = Magnitude();
     if (magnitude == 0.f) {
         return Vector(0, 0, 0);
@@ -130,11 +146,13 @@ inline Vector Vector::Normalized() const {
     return Vector(x, y, z) / magnitude;
 }
 
-inline Vector Vector::Negated() const {
+template<typename N> requires std::is_arithmetic_v<N>
+inline Vector<N> Vector<N>::Negated() const {
     return Vector(-x, -y, -z);
 }
 
-inline Vector Vector::Cross(const Vector &other) const {
+template<typename N> requires std::is_arithmetic_v<N>
+inline Vector<N> Vector<N>::Cross(const Vector &other) const {
     return Vector(
         y * other.z - z * other.y,
         z * other.x - x * other.z,
@@ -142,7 +160,8 @@ inline Vector Vector::Cross(const Vector &other) const {
     );
 }
 
-inline float Vector::Dot(const Vector &other) const {
+template<typename N> requires std::is_arithmetic_v<N>
+inline float Vector<N>::Dot(const Vector &other) const {
     return x * other.x + y * other.y + z * other.z;
 }
 

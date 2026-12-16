@@ -1,8 +1,9 @@
-// inline SDL_Window *window;
-// inline SDL_GPUDevice *device;
-// inline SDL_GPUBuffer *vertexBuffer;
-// inline SDL_GPUTransferBuffer *transferBuffer;
-// inline SDL_GPUGraphicsPipeline *graphicsPipeline;
+#pragma once
 
-constexpr const char *kVertexShaderPath = "shaders/vertex.spv";
-constexpr const char *kFragmentShaderPath = "shaders/fragment.spv";
+#include <string_view>
+
+namespace ShaderHelper {
+    constexpr inline std::string_view kVertexShaderPath{"shaders/vertex.spv"};
+    constexpr inline std::string_view kFragmentShaderPath{"shaders/fragment.spv"};
+    constexpr inline std::string_view kBlandColourShaderPath{"shaders/blandColour.spv"};
+}

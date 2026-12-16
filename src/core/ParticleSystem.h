@@ -15,12 +15,12 @@ class ParticleSystem {
 public:
     virtual ~ParticleSystem() = default; //no need to use destructor, only Dispose()
 
-    std::array<Vector, maxN> particlePosition{};
+    std::array<Vector<float>, maxN> particlePosition{};
     size_t nParticles{0}; //visible particles not max particles
 
-    Bounds particleRenderBounds{Vector(1, 1, 1)};
+    Bounds<float> particleRenderBounds{Vector<float>(1, 1, 1)};
 
-    Vector worldOffset{};
+    Vector<float> worldOffset{};
     float scale{0.05f};
 
     SDL_FColor particleColour{1, 1, 1, 1};
@@ -30,11 +30,10 @@ public:
     SDL_GPUBuffer *buffer{nullptr};
     SDL_GPUDevice *device{nullptr};
 
-    std::array<Vertex3D, maxN * vertsPerParticle> lastFrameParticleVerticies{};
     bool buffersDirty{true};
 
     bool toBeDestroyed{false};
-
+    
     [[nodiscard]] virtual size_t numVerticies() const {
         return nParticles * vertsPerParticle;
     }
@@ -54,7 +53,7 @@ public:
 
     virtual void UpdateParticleSystem() = 0;
 
-    virtual void InsertParticlesByArray(const Vector *particlesPositions, const Vector *particleUpNormals, const Vector *particleVelocites, const float *ParticleScaleMultipliers, size_t numParticles) = 0;
+    virtual void InsertParticlesByArray(const Vector<float> *particlesPositions, const Vector<float> *particleUpNormals, const Vector<float> *particleVelocites, const float *ParticleScaleMultipliers, size_t numParticles) = 0;
 
     virtual void Upload() = 0;
 

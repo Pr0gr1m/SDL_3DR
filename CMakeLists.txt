@@ -13,26 +13,21 @@ add_executable(${PROJECT_NAME} src/main.cpp
         src/core/Object.h
         src/core/Vector.h
         src/core/Mesh.h
-        src/core/Int3.h
         src/core/Matrix3D.h
         src/core/Int3.h
         src/core/Camera.cpp
         src/core/Camera.h
         src/core/Matrix4D.h
-        src/core/Vector.cpp
-        src/core/Int3.cpp
         src/core/Vertex3D.h
         src/core/Chunk.h
         src/core/noise/SimplexNoise.cpp
         src/core/noise/SimplexNoise.h
         src/core/Ray.h
-        src/core/ChunkManager.h
         src/core/ChunkMesher.cpp
         src/core/ChunkMesher.h
         src/core/TextureManager.cpp
         src/core/TextureManager.h
         src/core/ShaderHelper.h
-        src/core/Face.cpp
         src/core/Face.h
         src/GlobalVariables.h
         src/core/Player.cpp
@@ -40,8 +35,12 @@ add_executable(${PROJECT_NAME} src/main.cpp
         src/core/Block.h
         src/core/ParticleSystem.h
         src/core/Bounds.h
-        src/core/GenericParticleSystem.h
         src/core/SkyStarsParticleSystem.h
+        src/core/ObjectsManager.h
+        src/core/GenericParticleSystem.h
+        src/core/EnviromentManager.cpp
+        src/core/EnviromentManager.h
+        src/core/EnviromentManager.h
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/src)

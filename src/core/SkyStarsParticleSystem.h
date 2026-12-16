@@ -11,7 +11,8 @@ template<size_t maxN, size_t vertsPerParticle = 2 * 2 * 3>
 class SkyStarsParticleSystem : public ParticleSystem<maxN> {
 public:
     SimplexNoise *noise{nullptr};
-    std::array<Vertex3D, maxN * vertsPerParticle> lastFrameParticleVerticies{};
+
+    std::array<Vertex3D, maxN * vertsPerParticle> lastFrameParticleVerticies;
 
     //2 faces - 2 triangles - 3 verticies
     float daytimeFade{0}; //0-100
@@ -29,14 +30,14 @@ public:
     void UpdateParticleSystem() override;
 
     //void InsertParticlesByArray(const Vector *particlesPositions, const float *ParticleScaleMultipliers, size_t numParticles);
-    void InsertParticlesByArray(const Vector *particlesPositions, size_t numParticles);
+    void InsertParticlesByArray(const Vector<float> *particlesPositions, size_t numParticles);
 
     void TickParticleSystem(Uint64) override;
 
     void Upload() override;
 
     [[deprecated]]
-    void InsertParticlesByArray(const Vector *particlesPositions, const Vector *particleUpNormals, const Vector *particleVelocites, const float *ParticleScaleMultipliers, size_t numParticles) {
+    void InsertParticlesByArray(const Vector<float> *particlesPositions, const Vector<float> *particleUpNormals, const Vector<float> *particleVelocites, const float *ParticleScaleMultipliers, size_t numParticles) {
     }
 
     [[nodiscard]] size_t numVerticies() const override {
@@ -49,9 +50,9 @@ void SkyStarsParticleSystem<maxN, vertsPerParticle>::UpdateParticleSystem() {
     if (this->toBeDestroyed) return;
 
     constexpr float sphereRadius = 100;
-    Vector &playerPosition = this->worldOffset; //alias for world offset (for now)
+    Vector<float> &playerPosition = this->worldOffset; //alias for world offset (for now)
 
-    const static auto worldUp = Vector(0, 1, 0);
+    const static auto worldUp = Vector<float>(0.f, 1.f, 0.f);
 
     const float halfBoundsX = this->particleRenderBounds.topLeftForwardCorner.x * 0.5f;
     const float halfBoundsY = this->particleRenderBounds.topLeftForwardCorner.y * 0.5f;
@@ -68,9 +69,9 @@ void SkyStarsParticleSystem<maxN, vertsPerParticle>::UpdateParticleSystem() {
         const Vector particlePosition = playerPosition + (sphereDir * sphereRadius);
 
         //normal points at playerPositon from particlePosition
-        auto normal = (playerPosition - particlePosition).Normalized();
-        auto right = worldUp.Cross(normal);
-        auto up = normal.Cross(right).Normalized();
+        Vector<float> normal = (playerPosition - particlePosition).Normalized();
+        Vector<float> right = worldUp.Cross(normal);
+        Vector<float> up = normal.Cross(right).Normalized();
 
         double scaleMultiplier = SimplexNoise::noise(alpha * i, beta * i);
         scaleMultiplier = std::fmod(scaleMultiplier, 1) + 0.9;
@@ -136,7 +137,7 @@ void SkyStarsParticleSystem<maxN, vertsPerParticle>::Upload() {
 }
 
 template<size_t maxN, size_t vertsPerParticle>
-void SkyStarsParticleSystem<maxN, vertsPerParticle>::InsertParticlesByArray(const Vector *particlesPositions, size_t numParticles) {
+void SkyStarsParticleSystem<maxN, vertsPerParticle>::InsertParticlesByArray(const Vector<float> *particlesPositions, size_t numParticles) {
     if (this->toBeDestroyed) return;
 
     //assertMax(this->nParticles + numParticles)

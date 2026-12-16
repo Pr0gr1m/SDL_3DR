@@ -25,12 +25,13 @@ public:
     Matrix3D() = default;
 
     ///Returns a vector resulting in multiplication of the matrix by vector (or vice versa)
-    Vector Multiply(Vector src) const {
+    template<typename N = float> requires std::is_floating_point_v<N>
+    [[nodiscard]] Vector<N> Multiply(Vector<N> src) const {
         float a = (x0 * src.x) + (y0 * src.y) + (z0 * src.z);
         float b = (x1 * src.x) + (y1 * src.y) + (z1 * src.z);
         float c = (x2 * src.x) + (y2 * src.y) + (z2 * src.z);
 
-        return Vector(a, b, c);
+        return Vector<N>(a, b, c);
     }
 
     ///Identity matrix / NULL matrix
