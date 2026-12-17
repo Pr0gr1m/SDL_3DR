@@ -168,6 +168,7 @@ private:
     Uint64 benchmarkFrame = 0;
     Vector<float> benchmarkSavedPosition;
 
+    //BTW: needs to be vector, unfortunetly, since i want runtime loading of objects
     std::vector<Object *> loadedObjects;
 
     std::vector<Int3> toBeConstructedChunkPositions;

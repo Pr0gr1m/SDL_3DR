@@ -47,6 +47,25 @@ public:
         }
     }
 
+    ///Deletes triangles, verticies and triggers recursive dispose of lod1mesh, as such Dispose should be ran at mesh with L0
+    void Dispose() {
+        if (triangles) {
+            delete[] triangles;
+            triangles = nullptr;
+        }
+
+        if (verticies) {
+            delete[] verticies;
+            verticies = nullptr;
+        }
+
+        if (lod1Mesh) {
+            lod1Mesh->Dispose();
+            delete lod1Mesh;
+            lod1Mesh = nullptr;
+        }
+    }
+
     bool operator==(const Mesh &mesh) const {
         return numVerticies == mesh.numVerticies && verticies == mesh.verticies && numTriangles == mesh.numTriangles && triangles == mesh.triangles;
     }

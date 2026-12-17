@@ -50,11 +50,12 @@ Mesh generateMeshLOD(Mesh *mesh, int lod) {
     };
 
     //Avg vertex density
-
     float meshVolume = boundsSize.x * boundsSize.y * boundsSize.z;
     if (meshVolume == 0) return Mesh{};
 
     float avgNumVerticiesPerArea = static_cast<float>(mesh->numVerticies) / meshVolume;
+
+    SDL_Log("With avg num verticies per area being %f", avgNumVerticiesPerArea);
 
     //Count vertices per grid cell (zero-initialized)
     std::vector<int> numberPerDivisor(cellsNum, 0);
@@ -84,11 +85,11 @@ Mesh generateMeshLOD(Mesh *mesh, int lod) {
 
                 if (percentage >= neededPercentage) {
                     cellToVertexIndex[cellIdx] = static_cast<int>(verticies.size());
-                    verticies.push_back(Vector<float>(
+                    verticies.emplace_back(
                         minBound.x + (static_cast<float>(indX) + 0.5f) * cellSize,
                         minBound.y + (static_cast<float>(indY) + 0.5f) * cellSize,
                         minBound.z + (static_cast<float>(indZ) + 0.5f) * cellSize
-                    ));
+                    );
                 }
             }
         }
@@ -146,7 +147,7 @@ std::vector<Vertex3D> buildChunkMesh(const Chunk<ObjectsManager::chunkSizeXYZ> &
     for (const auto &object: chunk.objects) {
         auto objectAtMesh = object.mesh;
 
-        auto LODDMesh = generateMeshLOD(objectAtMesh, 0 + object.debug); //*objectAtMesh; //generateMeshLOD(objectAtMesh, 1);
+        auto LODDMesh = generateMeshLOD(objectAtMesh, 0 + object.debug); //*objectAtMesh;
 
         for (size_t i = 0; i < LODDMesh.numTriangles; i += 1) {
             Int3 triangle = LODDMesh.triangles[i];

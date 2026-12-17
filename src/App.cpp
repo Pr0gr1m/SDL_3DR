@@ -631,6 +631,7 @@ SDL_AppResult App::Init() {
 
     noise = new SimplexNoise(noiseFrequency, noiseAmplitude, 0, 0);
 
+    //because, unless it takes long time, at most 8 chunks can be queued to create
     toBeConstructedChunkPositions.reserve(8);
 
     //Construct default chunk
@@ -639,7 +640,7 @@ SDL_AppResult App::Init() {
     std::string captureList[]{"models/sekretysalepsze"};
 
     loadObjectsFromBlenderFIle(captureList, 1);
-    //TODO: replace erase because it is during for loop of loadedObjects
+    //TODO: replace erase because it is during the for looping thr. loadedObjects, maybe create copy vector ?
     for (auto createdObject: loadedObjects) {
         if (createdObject) {
             createdObject->Position = Vector<float>(2, 5, 2);
@@ -860,11 +861,11 @@ SDL_AppResult App::Event(const SDL_Event *event) {
                 sceneCamera->fovY = 15;
             }
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
-            if (event->button.type == SDL_BUTTON_RIGHT || event->button.down) {
+            if (event->button.button == SDL_BUTTON_RIGHT && event->button.down) {
                 sceneCamera->fovY = 15;
             }
         case SDL_EVENT_MOUSE_BUTTON_UP:
-            if (event->button.type == SDL_BUTTON_RIGHT || !event->button.down) {
+            if (event->button.button == SDL_BUTTON_RIGHT && !event->button.down) {
                 sceneCamera->fovY = 80;
             }
 
@@ -987,11 +988,10 @@ void App::Quit(SDL_AppResult result) {
     }
 
     for (const auto &loadedObject: loadedObjects) {
-        if (loadedObject == nullptr) continue; //idk why it would be like this but should be checked
+        if (loadedObject == nullptr) continue; //idk why it would be nullptr but should be checked
 
         if (loadedObject->mesh) {
-            delete []loadedObject->mesh->triangles;
-            delete []loadedObject->mesh->verticies;
+            loadedObject->mesh->Dispose();
             delete loadedObject->mesh;
         }
 
