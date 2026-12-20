@@ -56,7 +56,7 @@ Mesh generateMeshLOD(Mesh *mesh, int lod) {
     float avgNumVerticiesPerArea = static_cast<float>(mesh->numVerticies) / meshVolume;
 
     SDL_Log("With avg num verticies per area being %f", avgNumVerticiesPerArea);
-
+    
     //Count vertices per grid cell (zero-initialized)
     std::vector<int> numberPerDivisor(cellsNum, 0);
     for (size_t i = 0; i < mesh->numVerticies; ++i) {

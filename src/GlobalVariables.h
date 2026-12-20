@@ -14,7 +14,7 @@
 
 #define F2STRING(Value) #Value
 
-inline constexpr int debugLevel = 5; //switch to 0/-1 for Release, adds around 7 FPS for small scene
+inline constexpr int debugLevel = 0; //switch to 0/-1 for Release, adds around 7 FPS for small scene
 
 #define SLog1(...) do { if (debugLevel >= 1) SDL_Log(__VA_ARGS__); } while (0) //__VA_ARGS__ forwards every argument
 #define SLog2(...) do { if (debugLevel >= 2) SDL_Log(__VA_ARGS__); } while (0) //__VA_ARGS__ forwards every argument

@@ -54,6 +54,9 @@ target_link_libraries(${PROJECT_NAME} PRIVATE $<IF:$<TARGET_EXISTS:SDL3_image::S
 find_package(SDL3_ttf CONFIG REQUIRED)
 target_link_libraries(${PROJECT_NAME} PRIVATE SDL3_ttf::SDL3_ttf)
 
+find_package(imgui CONFIG REQUIRED)
+target_link_libraries(${PROJECT_NAME} PRIVATE imgui::imgui SDL3::SDL3)
+
 find_program(GLSLANG_VALIDATOR glslangValidator REQUIRED)
 
 set(SHADER_DIR "${CMAKE_SOURCE_DIR}/src/shaders")
@@ -90,3 +93,4 @@ add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
         ${CMAKE_SOURCE_DIR}/src/img
         $<TARGET_FILE_DIR:${PROJECT_NAME}>/src/img
 )
+

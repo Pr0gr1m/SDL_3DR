@@ -15,6 +15,7 @@ layout (location = 0) out vec4 v_color;
 layout (location = 1) out vec3 v_normal;
 layout (location = 2) out vec2 v_texcoord;
 layout (location = 3) out vec3 v_tangent;
+layout (location = 4) out vec3 v_pos;
 
 void main()
 {
@@ -23,4 +24,5 @@ void main()
     v_normal = a_normal;
     v_texcoord = a_texcoord;
     v_tangent = a_tangent;
+    v_pos = a_position + ubo.chunkOffset.xyz;
 }

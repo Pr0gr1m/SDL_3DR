@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstddef>
 #include <vector>
-#include <SDL3/SDL.h>
 #include <chrono>
 #include <cstring>
 #include <string>
@@ -19,6 +18,9 @@
 #include <thread>
 #include <utility>
 
+#include <SDL3/SDL.h>
+#include <imgui.h>
+
 #include "core/noise/SimplexNoise.h"
 #include "core/Vector.h"
 #include "core/Camera.h"
@@ -28,7 +30,6 @@
 #include "core/Matrix4D.h"
 #include "core/Vertex3D.h"
 #include "core/ShaderHelper.h"
-#include "core/ChunkMesher.h"
 #include "core/Face.h"
 
 //POSITION IS FROM -1 TO 1
@@ -50,13 +51,16 @@ inline constexpr float cameraMinYPosition = -5;
 inline constexpr float Epsilon = +0.0001f; //simplex noise generates value 0 in integer coordinates hence epsilon
 inline constexpr int groundZeroYLevel = -2; //only 1 chunk for test
 
-//TODO: Before full release, change CMakeList.txt to put built shaders in build dir
 //TODO: Add caching to texture manager, maybe some CMake commands to recache
 //TODO: Optimize with diff. cullings
 //TODO: Add screen space GI?
-//TODO: replace file loading system with regex (regex101.com)
+//TODO: Change collisions systems to suit loaded objects. Idk if i should segregate obj.s between blocks which use DDA raycasting and normal models with seperate colliders?
+//TODO: Fix auto-lod system
+//TODO: Add sky dome mesh and maybe simulate sunsets (Sebastian Lague's vid) and shi
+//TODO: Add volumetric/camera post processing effects
+//TODO: Add shadows
+//TODO: Add emmisive voxels
 
-// namespace {
 void App::BuildCameraFromState() {
     sceneCamera = std::make_unique<Camera>(startingCameraPos, degreesCameraEulerAngle.x, degreesCameraEulerAngle.y, degreesCameraEulerAngle.z, defaultAspectRatio);
     cameraPositionSnapshot = sceneCamera->Position;
@@ -363,7 +367,7 @@ SDL_AppResult App::Init() {
         .num_samplers = 2,
         .num_storage_textures = 0,
         .num_storage_buffers = 0,
-        .num_uniform_buffers = 0,
+        .num_uniform_buffers = 1,
         .props = 0
     };
 
@@ -620,6 +624,7 @@ SDL_AppResult App::Init() {
 
     SLog2("Creating managers...");
     this->textureManager = std::make_unique<TextureManager>(this->basePath);
+    this->environmentManager = std::make_unique<EnvironmentManager>(m_gpuDevice.get());
 
     //texture manager config - to be replaced with threaded loading system and caching
     this->textureManager->AddEntryForBlockType(TextureManager::Dirt, "img\\dirt\\");
@@ -629,6 +634,7 @@ SDL_AppResult App::Init() {
         return FAILURE;
     }
 
+    SLog2("Creating noise...");
     noise = new SimplexNoise(noiseFrequency, noiseAmplitude, 0, 0);
 
     //because, unless it takes long time, at most 8 chunks can be queued to create
@@ -653,6 +659,8 @@ SDL_AppResult App::Init() {
                 SDL_LogWarn(APP_LOG_CATEGORY_GENERIC, "No chunk found for created object");
                 delete[] createdObject->mesh->triangles;
                 delete[] createdObject->mesh->verticies;
+
+                createdObject->mesh->Dispose();
                 delete createdObject->mesh;
                 loadedObjects.erase(std::ranges::remove(loadedObjects, createdObject).begin(), loadedObjects.end());
 
@@ -1634,6 +1642,12 @@ SDL_AppResult App::OnUpdate() {
         }
     }
 
+    if (environmentManager) {
+        //update BOTH angles
+        //environmentManager->sunBeta -= 15.f * DEG_2_RAD * static_cast<float>(deltaTimeMS) / 1000.0f;
+        environmentManager->sunAlpha += 30.f * DEG_2_RAD * static_cast<float>(deltaTimeMS) / 1000.0f;
+    }
+
     std::erase_if(particleSystems, [](const auto &ps) {
         return !ps;
     });
@@ -1908,8 +1922,6 @@ auto App::ConstructTrenchInChunk(int firstPlace, unsigned int randomNumber) -> b
 
         int x = trenchExit1X;
         int y = trenchExit1Y;
-
-        SDL_Log("Trench with number %i has %i steps starting on %i,%i", randomNumber, numSteps, x, y);
 
         for (int i = 0; i < numSteps; i += 1) {
             int xDiff = trenchExit2X - x;
@@ -2334,7 +2346,7 @@ SDL_AppResult App::OnRender() {
     //Set up the colour target info for the render pass
     SDL_GPUColorTargetInfo colorTargetInfo = {};
     colorTargetInfo.texture = swapchainTexture;
-    colorTargetInfo.clear_color = SDL_FColor{}; //to be replaced with sky mesh
+    colorTargetInfo.clear_color = SDL_FColor{}; //later sky d be replaced with env. manager dome mesh
 
     colorTargetInfo.load_op = SDL_GPU_LOADOP_CLEAR;
     colorTargetInfo.store_op = SDL_GPU_STOREOP_STORE;
@@ -2348,6 +2360,7 @@ SDL_AppResult App::OnRender() {
     depthTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
 
     SLog2("Creating render pass %llums...", SDL_GetTicks());
+
     //Begin render pass
     SDL_GPURenderPass *renderPass = SDL_BeginGPURenderPass(commandBuffer, &colorTargetInfo, 1, &depthTarget);
     if (renderPass == nullptr) {
@@ -2363,30 +2376,21 @@ SDL_AppResult App::OnRender() {
         {colourTexture, colourSampler},
         {normalTexture, normalSampler},
     };
+
     SDL_BindGPUFragmentSamplers(renderPass, 0, bindings, 2);
 
-    SLog2("Pushing sky stars particle system %llums...", SDL_GetTicks());
-    Uint64 verticesDrawn = 0;
-    Uint64 chunksDrawn = 0;
-    Uint64 particleVerticesDrawn = 0;
-    if (this->skyStarsParticleSystem && this->skyStarsParticleSystem->nParticles > 0) {
-        uniforms.chunkOffset[0] = 0;
-        uniforms.chunkOffset[1] = 0;
-        uniforms.chunkOffset[2] = 0;
+    VectorF uboData = environmentManager->getSunPosition().Normalized();
 
-        SDL_PushGPUVertexUniformData(commandBuffer, 0, &uniforms, sizeof(uniforms));
+    //std140: vec3 must be 16-bit aligned
 
-        SDL_BindGPUGraphicsPipeline(renderPass, starGraphicsPipeline); //bind star graphics pipeline
+    SDL_PushGPUFragmentUniformData(
+        commandBuffer,
+        0, //slot_index, must match fragment shader ubo binding = 0
+        &uboData,
+        sizeof(uboData)
+    );
 
-        const SDL_GPUBufferBinding vertexBinding = {this->skyStarsParticleSystem->buffer, 0};
-        SDL_BindGPUVertexBuffers(renderPass, 0, &vertexBinding, 1);
-        SDL_DrawGPUPrimitives(renderPass, skyStarsParticleSystem->numVerticies(), 1, 0, 0);
-
-        SDL_BindGPUGraphicsPipeline(renderPass, graphicsPipeline);
-
-        particleVerticesDrawn += skyStarsParticleSystem->numVerticies();
-    }
-
+    Uint16 verticesDrawn{}, chunksDrawn{}, particleVerticesDrawn{};
     SLog2("Pushing stored chunk meshes %llums...", SDL_GetTicks());
     for (const auto &[chunkLookup, mesh]: chunkMeshStore->Meshes()) {
         if (mesh.vertexCount == 0 || !IsChunkInFrustum(*sceneCamera, chunkLookup)) continue;
@@ -2404,21 +2408,43 @@ SDL_AppResult App::OnRender() {
         chunksDrawn += 1;
     }
 
+    uniforms.chunkOffset[0] = 0;
+    uniforms.chunkOffset[1] = 0;
+    uniforms.chunkOffset[2] = 0;
+
+    SDL_PushGPUVertexUniformData(commandBuffer, 0, &uniforms, sizeof(uniforms));
+
     SLog2("Pushing all generic particle systems %llums...", SDL_GetTicks());
     for (const auto &ParticleSystem: particleSystems) {
         if (ParticleSystem->nParticles == 0) continue;
-
-        uniforms.chunkOffset[0] = 0;
-        uniforms.chunkOffset[1] = 0;
-        uniforms.chunkOffset[2] = 0;
-
-        SDL_PushGPUVertexUniformData(commandBuffer, 0, &uniforms, sizeof(uniforms));
 
         const SDL_GPUBufferBinding vertexBinding = {ParticleSystem->buffer, 0};
         SDL_BindGPUVertexBuffers(renderPass, 0, &vertexBinding, 1);
         SDL_DrawGPUPrimitives(renderPass, ParticleSystem->numVerticies(), 1, 0, 0);
 
         particleVerticesDrawn += ParticleSystem->numVerticies();
+    }
+
+    SLog2("Pushing sky stars particle system %llums...", SDL_GetTicks());
+    if (this->skyStarsParticleSystem && this->skyStarsParticleSystem->nParticles > 0) {
+        SDL_BindGPUGraphicsPipeline(renderPass, starGraphicsPipeline); //bind star graphics pipeline
+
+        const SDL_GPUBufferBinding vertexBinding = {this->skyStarsParticleSystem->buffer, 0};
+        SDL_BindGPUVertexBuffers(renderPass, 0, &vertexBinding, 1);
+        SDL_DrawGPUPrimitives(renderPass, skyStarsParticleSystem->numVerticies(), 1, 0, 0);
+
+        SDL_BindGPUGraphicsPipeline(renderPass, graphicsPipeline);
+
+        particleVerticesDrawn += skyStarsParticleSystem->numVerticies();
+    }
+
+    SLog2("Pushing enviroment sky mesh dome %llums...", SDL_GetTicks());
+    if (environmentManager && environmentManager->skyMeshVerticesCount > 0) {
+        const SDL_GPUBufferBinding vertexBinding = {environmentManager->buffer, 0};
+        SDL_BindGPUVertexBuffers(renderPass, 0, &vertexBinding, 1);
+        SDL_DrawGPUPrimitives(renderPass, environmentManager->skyMeshVerticesCount, 1, 0, 0);
+
+        particleVerticesDrawn += environmentManager->skyMeshVerticesCount;
     }
 
     frameProfiler.AddCount(FrameProfiler::Counter::VerticesDrawn, verticesDrawn);
