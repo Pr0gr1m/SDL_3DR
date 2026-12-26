@@ -12,67 +12,74 @@ void EnvironmentManager::constructSkyMeshVertices() {
         return;
     }
 
-    if (this->skyMeshVerticesCount != 0) {
-        delete []this->skyMeshVertices;
-        this->skyMeshVertices = nullptr;
-        this->skyMeshVerticesCount = 0;
-    }
+    auto *vPositions = new VectorF[numPointsX * (numPointsY + additionalYPoints)]{};
 
-    constexpr auto L = 2 * std::numbers::pi * skyMeshRadius;
-    constexpr auto hemisphereDegrees = 360 / 2;
-    constexpr auto pointsPer90Degrees = 5; //hemisphereDegrees * skyMeshFaceCountPerDegree;
-    constexpr auto degreesPerPoint = 90 / (pointsPer90Degrees);
+    auto getIdx = [](int x, int y) {
+        return y + x * (numPointsY + additionalYPoints);
+    };
 
-    //180 / 90 * pointsPer90Degrees per single line of 180 degrees
+    for (int x = 0; x < numPointsX; x++) {
+        for (int y = 0; y < additionalYPoints + numPointsY; y++) {
+            int xAngle = x * degreesPerPoint;
+            int yAngle = (y - additionalYPoints / 2) * degreesPerPoint;
 
-    //its 90 degrees so multiply by 2
-    auto *vertices = new Vertex3D[pointsPer90Degrees * 2 * pointsPer90Degrees * 2];
-    int idx = 0;
-
-    SDL_Log("L %f Points per 90 degrees is %i so degrees per point is %i", L, pointsPer90Degrees, degreesPerPoint);
-    SDL_Log("P90D ^ 2 is %i", pointsPer90Degrees * pointsPer90Degrees);
-
-    for (int xAngle = -10; xAngle < 10; xAngle++) {
-        for (int y = 0; y < pointsPer90Degrees; y++) {
-            int yAngle = y * degreesPerPoint;
             double yAngleRad = yAngle * (std::numbers::pi / 180);
             double xAngleRad = xAngle * (std::numbers::pi / 180);
 
-            double verticeX = skyMeshPosition.x + skyMeshRadius * std::cos(yAngleRad);
-            double verticeY = skyMeshPosition.y + skyMeshRadius * std::sin(yAngleRad);
-            double verticeZ = skyMeshPosition.z + skyMeshRadius * std::sin(xAngleRad);
+            double vX = skyMeshRadius * std::sin(yAngleRad) * std::cos(xAngleRad);
+            double vZ = skyMeshRadius * std::sin(yAngleRad) * std::sin(xAngleRad);
+            double vY = skyMeshRadius * std::cos(yAngleRad);
 
-            double progress = 1 - static_cast<double>(yAngle) / 180;
-            SDL_FColor fColor{static_cast<float>(progress * 50), static_cast<float>(progress * 100), static_cast<float>(progress * 200)};
-            //SDL_FColor fColor{255, 255, 255};
-            Vector vertexPosition = {static_cast<float>(verticeX), static_cast<float>(verticeY), static_cast<float>(verticeZ)};
-            //Vector vertexNormal = (vertexPosition - skyMeshPosition).Normalized();
-            //const Vector worldUp{0, 1, 0};
-            //Vector vertexTangent = {};
-
-            SDL_Log("Idx %i has vx %f, vy %f, vz %f and progress %f", idx, verticeX, verticeY, verticeZ, progress);
-
-            vertices[idx++] = Vertex3D{vertexPosition, fColor}; //Vertex3D{Vector(static_cast<float>(verticeX), static_cast<float>(verticeY), static_cast<float>(verticeZ)), fColor, Vector<float>(0, 1, 0), 0, 0, Vector<float>(0, 0, 1)};
+            VectorF vertexPosition = {static_cast<float>(vX), static_cast<float>(vY), static_cast<float>(vZ)};
+            vPositions[getIdx(x, y)] = skyMeshPosition + vertexPosition;
         }
     }
 
-    SDL_Log("Idx %i should = %i", idx, pointsPer90Degrees * pointsPer90Degrees);
+    std::vector<Vertex3D> verticies{};
+    verticies.reserve(numPointsX * (numPointsY - 1) * 6); //20 * 5 * 6 = 600
 
-    this->skyMeshVertices = std::move(vertices);
-    this->skyMeshVerticesCount = idx;
+    for (int y = 0; y < additionalYPoints + numPointsY - 1; y++) {
+        for (int x = 0; x < numPointsX; x++) {
+            int nextX = (x + 1) % numPointsX; //19 -> 0
 
-    SDL_Log("IDK");
+            VectorF cornerA = vPositions[getIdx(x, y)];
+            VectorF cornerB = vPositions[getIdx(nextX, y)];
+            VectorF cornerC = vPositions[getIdx(nextX, y + 1)];
+            VectorF cornerD = vPositions[getIdx(x, y + 1)];
 
-    this->dirty = false;
+            int yAngle = (y - additionalYPoints / 2) * degreesPerPoint;
+            double progress = 1 - static_cast<double>(yAngle) / 180;
+            progress *= 0.9f;
+            SDL_FColor fColor{static_cast<float>(progress) * 0.5f, static_cast<float>(progress) * 0.8f, static_cast<float>(progress) * 1, 1};
+
+            auto pushVertex = [&verticies, fColor](VectorF vert) {
+                Vector normal = (vert - skyMeshPosition).Normalized();
+                verticies.push_back({vert, fColor, normal, 0.f, 0.f, worldUp.Cross(normal)});
+            };
+
+            pushVertex(cornerA);
+            pushVertex(cornerB);
+            pushVertex(cornerC);
+
+            pushVertex(cornerA);
+            pushVertex(cornerC);
+            pushVertex(cornerD);
+        }
+    }
+
+    delete[] vPositions;
+
+    skyMeshVertices = std::move(verticies);
+    dirty = false;
 }
 
 void EnvironmentManager::Upload() {
-    this->constructSkyMeshVertices();
+    EnvironmentManager::constructSkyMeshVertices();
 
     if (this->transferBuffer) SDL_ReleaseGPUTransferBuffer(this->device, this->transferBuffer);
     if (this->buffer) SDL_ReleaseGPUBuffer(this->device, this->buffer);
 
-    const auto sizeBytes = static_cast<Uint32>(std::bit_ceil(sizeof(Vertex3D) * skyMeshVerticesCount));
+    const auto sizeBytes = static_cast<Uint32>(std::bit_ceil(sizeof(Vertex3D) * this->skyMeshVerticiesCount()));
 
     const SDL_GPUTransferBufferCreateInfo transferCreateInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, sizeBytes, 0};
     this->transferBuffer = SDL_CreateGPUTransferBuffer(this->device, &transferCreateInfo);
@@ -86,7 +93,7 @@ void EnvironmentManager::Upload() {
             SDL_LogError(APP_LOG_CATEGORY_GENERIC, "Failed to map chunk transfer buffer: %s", SDL_GetError());
         }
 
-        SDL_memcpy(mappedData, &skyMeshVertices[0], sizeof(Vertex3D) * skyMeshVerticesCount);
+        SDL_memcpy(mappedData, &skyMeshVertices[0], sizeof(Vertex3D) * this->skyMeshVerticiesCount());
 
         SDL_UnmapGPUTransferBuffer(this->device, this->transferBuffer);
     }

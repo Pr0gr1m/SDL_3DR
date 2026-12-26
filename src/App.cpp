@@ -449,7 +449,7 @@ SDL_AppResult App::Init() {
         return FAILURE;
     }
 
-    SLog2("Vertex shader created: %p", blandColourShader);
+    SLog2("Bland fragment shader created: %p", blandColourShader);
     SDL_free(blandColourShaderCode);
 
     SLog2("Creating GPU pipelines infos %llu ms...", SDL_GetTicks());
@@ -543,8 +543,8 @@ SDL_AppResult App::Init() {
         .primitive_type = SDL_GPU_PRIMITIVETYPE_LINELIST
     };
 
-    SDL_GPUGraphicsPipelineCreateInfo starPipelineInfo{
-        .vertex_shader = vertexShader, // still alive here — do this before you release it
+    SDL_GPUGraphicsPipelineCreateInfo blandPipelineInfo{
+        .vertex_shader = vertexShader, //still alive here — do this before you release it
         .fragment_shader = blandColourShader,
         .primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST
     };
@@ -570,12 +570,6 @@ SDL_AppResult App::Init() {
     pipelineLineInfo.target_info.has_depth_stencil_target = true;
     pipelineLineInfo.target_info.depth_stencil_format = depthInfo.format;
 
-    //for star pipeline just copy existing pipeline info
-    starPipelineInfo.vertex_input_state = pipelineInfo.vertex_input_state;
-    starPipelineInfo.target_info = pipelineInfo.target_info;
-    starPipelineInfo.depth_stencil_state = pipelineInfo.depth_stencil_state;
-    starPipelineInfo.rasterizer_state = pipelineInfo.rasterizer_state;
-
     //enable depth testing
     pipelineInfo.depth_stencil_state.enable_depth_test = true;
     pipelineInfo.depth_stencil_state.enable_depth_write = true;
@@ -596,11 +590,17 @@ SDL_AppResult App::Init() {
     pipelineLineInfo.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
     pipelineLineInfo.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
 
+    //for star pipeline just copy existing pipeline info
+    blandPipelineInfo.vertex_input_state = pipelineInfo.vertex_input_state;
+    blandPipelineInfo.target_info = pipelineInfo.target_info;
+    blandPipelineInfo.depth_stencil_state = pipelineInfo.depth_stencil_state;
+    blandPipelineInfo.rasterizer_state = pipelineInfo.rasterizer_state;
+
     SLog2("Creating GPU pipelines %llu ms...", SDL_GetTicks());
     graphicsPipeline = SDL_CreateGPUGraphicsPipeline(m_gpuDevice.get(), &pipelineInfo);
     lineGraphicsPipeline = SDL_CreateGPUGraphicsPipeline(m_gpuDevice.get(), &pipelineLineInfo);
-    starGraphicsPipeline = SDL_CreateGPUGraphicsPipeline(m_gpuDevice.get(), &starPipelineInfo);
-    SLog2("Graphics pipelines created: %p", graphicsPipeline);
+    blandGraphicsPipeline = SDL_CreateGPUGraphicsPipeline(m_gpuDevice.get(), &blandPipelineInfo);
+    SLog2("Graphics pipelines created %llu ms...", SDL_GetTicks());
 
     if (!graphicsPipeline || !lineGraphicsPipeline) {
         SDL_LogError(APP_LOG_CATEGORY_VIDEO, "Pipeline creation failed");
@@ -674,11 +674,7 @@ SDL_AppResult App::Init() {
 
     SLog2("Creating chunk construction jthread %llums...", SDL_GetTicks());
     chunkConstructionThread = std::jthread([this](const std::stop_token &st) {
-        int safetyLimit = 0;
         while (!st.stop_requested()) {
-            if (safetyLimit >= 1000) break;
-            safetyLimit += 1;
-
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
             if (st.stop_requested()) break;
 
@@ -702,11 +698,11 @@ SDL_AppResult App::Init() {
         }
     });
 
-    SLog1("%zu chunk/s", ObjectsManager::worldChunks.size());
+    SLog2("Creating 200ms jthread %llums...", SDL_GetTicks());
+    ThreadManager::Initialize_200msThread({environmentManager->constructSkyMeshVertices});
 
     //SkyStarsParticleSystem<skyStarsMaxParticles> skyStarSystem(m_gpuDevice.get(), noise);
     //skyStarSystem.daytimeFade = 1;
-
     std::array<Vector<float>, skyStarsMaxParticles> particlePositions;
 
     const Vector<double> epsilon = Vector<double>(Epsilon, Epsilon, Epsilon);
@@ -938,7 +934,6 @@ SDL_AppResult App::Event(const SDL_Event *event) {
 void App::Quit(SDL_AppResult result) {
     chunkConstructionThread.request_stop();
     chunkConstructionThread.join();
-    chunkConstructionThread = std::jthread();
 
     frameProfiler.Report();
 
@@ -967,8 +962,8 @@ void App::Quit(SDL_AppResult result) {
         SDL_ReleaseGPUGraphicsPipeline(m_gpuDevice.get(), lineGraphicsPipeline);
     }
 
-    if (starGraphicsPipeline) {
-        SDL_ReleaseGPUGraphicsPipeline(m_gpuDevice.get(), starGraphicsPipeline);
+    if (blandGraphicsPipeline) {
+        SDL_ReleaseGPUGraphicsPipeline(m_gpuDevice.get(), blandGraphicsPipeline);
     }
 
     if (depthTexture) {
@@ -1645,7 +1640,10 @@ SDL_AppResult App::OnUpdate() {
     if (environmentManager) {
         //update BOTH angles
         //environmentManager->sunBeta -= 15.f * DEG_2_RAD * static_cast<float>(deltaTimeMS) / 1000.0f;
-        environmentManager->sunAlpha += 30.f * DEG_2_RAD * static_cast<float>(deltaTimeMS) / 1000.0f;
+        EnvironmentManager::sunAlpha += 30.f * DEG_2_RAD * static_cast<float>(deltaTimeMS) / 1000.0f;
+
+        EnvironmentManager::skyMeshPosition = this->sceneCamera->Position;
+        EnvironmentManager::dirty = true;
     }
 
     std::erase_if(particleSystems, [](const auto &ps) {
@@ -2319,7 +2317,7 @@ SDL_AppResult App::OnRender() {
 
         this->environmentManager->Upload();
         const SDL_GPUTransferBufferLocation source = {this->environmentManager->transferBuffer, static_cast<Uint32>(0)};
-        const SDL_GPUBufferRegion destination = {this->environmentManager->buffer, 0, std::bit_ceil(static_cast<Uint32>(sizeof(Vertex3D) * this->environmentManager->skyMeshVerticesCount))};
+        const SDL_GPUBufferRegion destination = {this->environmentManager->buffer, 0, std::bit_ceil(static_cast<Uint32>(sizeof(Vertex3D) * this->environmentManager->skyMeshVerticiesCount()))};
         SDL_UploadToGPUBuffer(copyPass, &source, &destination, true);
 
         SDL_EndGPUCopyPass(copyPass);
@@ -2369,8 +2367,6 @@ SDL_AppResult App::OnRender() {
         return FAILURE;
     }
 
-    SDL_BindGPUGraphicsPipeline(renderPass, graphicsPipeline);
-
     SDL_GPUTextureSamplerBinding bindings[2] =
     {
         {colourTexture, colourSampler},
@@ -2379,10 +2375,11 @@ SDL_AppResult App::OnRender() {
 
     SDL_BindGPUFragmentSamplers(renderPass, 0, bindings, 2);
 
-    VectorF uboData = environmentManager->getSunPosition().Normalized();
+    VectorF uboData = environmentManager ? environmentManager->getSunPosition().Normalized() : VectorF{0, 1, 0};
 
     //std140: vec3 must be 16-bit aligned
 
+    Uint16 verticesDrawn{}, chunksDrawn{}, particleVerticesDrawn{};
     SDL_PushGPUFragmentUniformData(
         commandBuffer,
         0, //slot_index, must match fragment shader ubo binding = 0
@@ -2390,7 +2387,19 @@ SDL_AppResult App::OnRender() {
         sizeof(uboData)
     );
 
-    Uint16 verticesDrawn{}, chunksDrawn{}, particleVerticesDrawn{};
+    SLog2("Pushing enviroment sky mesh dome %llums...", SDL_GetTicks());
+    if (environmentManager && EnvironmentManager::skyMeshVerticiesCount() > 0) {
+        SDL_BindGPUGraphicsPipeline(renderPass, blandGraphicsPipeline);
+
+        const SDL_GPUBufferBinding vertexBinding = {environmentManager->buffer, 0};
+        SDL_BindGPUVertexBuffers(renderPass, 0, &vertexBinding, 1);
+        SDL_DrawGPUPrimitives(renderPass, EnvironmentManager::skyMeshVerticiesCount(), 1, 0, 0);
+        SDL_PushGPUVertexUniformData(commandBuffer, 0, &uniforms, sizeof(uniforms));
+
+        particleVerticesDrawn += EnvironmentManager::skyMeshVerticiesCount();
+    }
+
+    SDL_BindGPUGraphicsPipeline(renderPass, graphicsPipeline);
     SLog2("Pushing stored chunk meshes %llums...", SDL_GetTicks());
     for (const auto &[chunkLookup, mesh]: chunkMeshStore->Meshes()) {
         if (mesh.vertexCount == 0 || !IsChunkInFrustum(*sceneCamera, chunkLookup)) continue;
@@ -2427,24 +2436,15 @@ SDL_AppResult App::OnRender() {
 
     SLog2("Pushing sky stars particle system %llums...", SDL_GetTicks());
     if (this->skyStarsParticleSystem && this->skyStarsParticleSystem->nParticles > 0) {
-        SDL_BindGPUGraphicsPipeline(renderPass, starGraphicsPipeline); //bind star graphics pipeline
+        SDL_BindGPUGraphicsPipeline(renderPass, blandGraphicsPipeline); //bind star graphics pipeline
 
         const SDL_GPUBufferBinding vertexBinding = {this->skyStarsParticleSystem->buffer, 0};
         SDL_BindGPUVertexBuffers(renderPass, 0, &vertexBinding, 1);
         SDL_DrawGPUPrimitives(renderPass, skyStarsParticleSystem->numVerticies(), 1, 0, 0);
 
-        SDL_BindGPUGraphicsPipeline(renderPass, graphicsPipeline);
+        SDL_BindGPUGraphicsPipeline(renderPass, graphicsPipeline); //unbind star graphics pipeline
 
         particleVerticesDrawn += skyStarsParticleSystem->numVerticies();
-    }
-
-    SLog2("Pushing enviroment sky mesh dome %llums...", SDL_GetTicks());
-    if (environmentManager && environmentManager->skyMeshVerticesCount > 0) {
-        const SDL_GPUBufferBinding vertexBinding = {environmentManager->buffer, 0};
-        SDL_BindGPUVertexBuffers(renderPass, 0, &vertexBinding, 1);
-        SDL_DrawGPUPrimitives(renderPass, environmentManager->skyMeshVerticesCount, 1, 0, 0);
-
-        particleVerticesDrawn += environmentManager->skyMeshVerticesCount;
     }
 
     frameProfiler.AddCount(FrameProfiler::Counter::VerticesDrawn, verticesDrawn);

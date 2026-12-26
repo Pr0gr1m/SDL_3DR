@@ -9,6 +9,8 @@
 //2 faces - 2 triangles - 3 verticies
 template<size_t maxN, size_t vertsPerParticle = 2 * 2 * 3>
 class SkyStarsParticleSystem : public ParticleSystem<maxN> {
+    const float sphereRadius = 100;
+
 public:
     SimplexNoise *noise{nullptr};
 
@@ -49,15 +51,10 @@ template<size_t maxN, size_t vertsPerParticle>
 void SkyStarsParticleSystem<maxN, vertsPerParticle>::UpdateParticleSystem() {
     if (this->toBeDestroyed) return;
 
-    constexpr float sphereRadius = 100;
     Vector<float> &playerPosition = this->worldOffset; //alias for world offset (for now)
-
-    const static auto worldUp = Vector<float>(0.f, 1.f, 0.f);
 
     const float halfBoundsX = this->particleRenderBounds.topLeftForwardCorner.x * 0.5f;
     const float halfBoundsY = this->particleRenderBounds.topLeftForwardCorner.y * 0.5f;
-
-    const SDL_FColor particleColour = this->particleColour;
 
     std::array<Vertex3D, maxN * vertsPerParticle> particleVerticies{};
     size_t index = 0;
@@ -80,6 +77,8 @@ void SkyStarsParticleSystem<maxN, vertsPerParticle>::UpdateParticleSystem() {
         float colorXMult = (SimplexNoise::noise(alpha * i, beta * i) + 1) / 2;
         float colorYMult = SimplexNoise::noise(beta * i, alpha * i);
         float colorZMult = SimplexNoise::noise(alpha * i, beta * i);
+        
+        const SDL_FColor particleColour = SDL_FColor{this->particleColour.a * colorXMult, this->particleColour.r * colorYMult, this->particleColour.g * colorZMult};
 
         const auto scale = this->scale * 15 * scaleMultiplier; //(this->particleScaleMultipliers[i] + 1);
 

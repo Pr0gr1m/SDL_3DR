@@ -85,7 +85,7 @@ void FrameProfiler::Report() const {
             float avgFrameRate = 1000.f * (1.f / (sum / static_cast<double>(frameCount)));
             float p95FrameRate = 1000.f * (1.f / (values[std::min(p95Index, frameCount - 1)]));
             float maxFrameRate = 1000.f * (1.f / (values.back()));
-            SDL_Log("[Profiler]  Framerate avg %8.3f ms  p95 %8.3f ms  min %8.3f ms", avgFrameRate, p95FrameRate, maxFrameRate);
+            SDL_Log("[Profiler]  Framerate avg %8.3f /s  p95 %8.3f /s  min %8.3f /s", avgFrameRate, p95FrameRate, maxFrameRate);
         }
     }
 

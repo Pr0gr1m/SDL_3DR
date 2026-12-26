@@ -2,6 +2,9 @@
 
 #include "core/Ray.h"
 #include <SDL3/SDL.h>
+#include <mutex>
+#include <thread>
+#include <vector>
 
 /**
  *@file GlobalVariables.h
@@ -115,6 +118,7 @@ inline constexpr float kWalkSpeed = 1.75f;
 inline constexpr float kRunSpeed = 4.f;
 
 inline extern constexpr RaycastHit RaycastHit_NULL = {};
+inline const VectorF worldUp = Vector<float>(0.f, 1.f, 0.f);
 
 inline constexpr int numPlayerSlots = 2;
 
